@@ -47,18 +47,24 @@ def machine_remove():
     run_podman("machine", "rm", "-f", DEFAULT_MACHINE_NAME)
 
 
-def container_create(cpus=None, mem=None, disk=None, size=None):
+def container_create(
+    cpus=None, mem=None, disk=None, size=None, volume=None, workdir=None
+):
     args = ["--connection", DEFAULT_CONNECTION_NAME, "create"]
     if cpus is not None:
         args.extend(["--cpus", cpus])
+    if volume is None:
+        volume = f"{Path.cwd()}:{DEFAULT_CONTAINER_DIR}"
+    if workdir is None:
+        workdir = DEFAULT_CONTAINER_DIR
     args.extend(
         [
             "--name",
             DEFAULT_CONTAINER_NAME,
             "--volume",
-            f"{Path.cwd()}:{DEFAULT_CONTAINER_DIR}",
+            volume,
             "--workdir",
-            DEFAULT_CONTAINER_DIR,
+            workdir,
         ]
     )
     if mem is not None:

@@ -313,6 +313,8 @@ def _container_create(args):
         mem=args.ram_size,
         disk=args.disk_size,
         size=args.swap_size,
+        volume=args.volume,
+        workdir=args.workdir,
     )
 
 
@@ -643,6 +645,16 @@ def build_parser():
         type=int,
         default=None,
         help="Container swap in GiB.",
+    )
+    container_create.add_argument(
+        "--volume",
+        default=None,
+        help="Volume mapping in HOST:CONTAINER form. Defaults to the current directory:/workspace.",
+    )
+    container_create.add_argument(
+        "--workdir",
+        default=None,
+        help="Working directory inside the container. Defaults to /workspace.",
     )
     container_create.set_defaults(func=_container_create)
 
