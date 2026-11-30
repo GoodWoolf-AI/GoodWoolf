@@ -271,7 +271,7 @@ def _machine_create(args):
         cpus=args.cpus,
         mem=args.ram_size,
         disk=args.disk_size,
-        size=args.swap_size,
+        swap=args.swap_size,
     )
 
 
@@ -614,7 +614,7 @@ def build_parser():
         "--swap-size",
         type=int,
         default=None,
-        help="Machine swap in GiB.",
+        help="Real swap file size in GiB.",
     )
     machine_create.set_defaults(func=_machine_create)
 

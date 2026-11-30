@@ -11,25 +11,71 @@ DEFAULT_IMAGE = "localhost/goodwoolf:latest"  # tag given to the image built fro
 DEFAULT_DOCKERFILE = "Dockerfile"
 DEFAULT_CONTAINER_DIR = "/workspace"
 
+SWAP_SCRIPT = """\
+set -euo pipefail
+if swapon --show=NAME --noheadings | grep -q /var/swapfile; then
+    echo "Swap already active on /var/swapfile"
+    swapon --show
+    exit 0
+fi
+FS_TYPE=$(df -T /var | awk 'NR==2 {print $2}')
+echo "Detected /var filesystem: $FS_TYPE"
+if [ ! -f /var/swapfile ]; then
+    if [ "$FS_TYPE" = "btrfs" ]; then
+        btrfs filesystem mkswapfile --size __SWAP_GIB__g /var/swapfile
+    else
+        fallocate -l __SWAP_GIB__G /var/swapfile
+        chmod 600 /var/swapfile
+        mkswap /var/swapfile
+    fi
+fi
+swapon /var/swapfile
+grep -q '/var/swapfile' /etc/fstab || echo '/var/swapfile none swap sw 0 0' >> /etc/fstab
+swapon --show
+"""
 
-def run_podman(*args, check=True, capture_output=False):
+
+def run_podman(*args, check=True, capture_output=False, input=None):
     command = ["podman", *[str(arg) for arg in args]]
     print(" ".join(command))
-    return subprocess.run(command, check=check, capture_output=capture_output, text=True)
+    return subprocess.run(
+        command, check=check, capture_output=capture_output, text=True, input=input
+    )
 
 
-def machine_create(cpus=None, mem=None, disk=None, size=None):
+def machine_create(cpus=None, mem=None, disk=None, swap=None):
+    """Create the machine. mem, disk and swap are in GiB.
+
+    swap is a real swap file on the VM disk, not zram, so the machine is
+    started to create it after init.
+    """
+    if swap is not None and disk is not None:
+        if disk <= swap:
+            raise ValueError(f"disk ({disk} GiB) must be larger than swap ({swap} GiB)")
+        if disk < swap + 20:
+            print(f"Warning: only {disk - swap} GiB of disk left after the {swap} GiB swap file")
+
     args = ["machine", "init"]
     if cpus is not None:
         args.extend(["--cpus", cpus])
     if mem is not None:
         args.extend(["--memory", mem * 1024])
-    if size is not None:
-        args.extend(["--swap", size * 1024])
+    if swap is not None:
+        args.extend(["--swap", 0])
     if disk is not None:
         args.extend(["--disk-size", disk])
     args.append(DEFAULT_MACHINE_NAME)
     run_podman(*args)
+
+    if swap is not None:
+        machine_start()
+        machine_swap(swap)
+
+
+def machine_swap(swap):
+    """Create and enable a swap file of swap GiB inside the running machine."""
+    script = SWAP_SCRIPT.replace("__SWAP_GIB__", str(int(swap)))
+    run_podman("machine", "ssh", DEFAULT_MACHINE_NAME, "sudo bash -s", input=script)
 
 
 def machine_start():
