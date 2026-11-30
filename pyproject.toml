@@ -1,6 +1,6 @@
 [project]
 name = "goodwoolf"
-version = "0.1.0"
+version = "0.1.1"
 description = "Building foundation models collaboratively on commodity hardware."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -10,13 +10,39 @@ dependencies = [
     "numpy>=2.2.6",
     "rustbpe>=0.1.0",
     "tiktoken>=0.14.0",
-    "torch>=2.14.1",
     "tqdm>=4.70.1",
     "transformers>=5.20.2",
 ]
 
 [tool.uv]
 package = true
+# cpu and gpu both provide torch from different indexes, so they can't be installed together
+conflicts = [
+    [
+        { extra = "cpu" },
+        { extra = "gpu" },
+    ],
+]
+
+# Pick the torch index by extra: CPU-only (no nvidia-* packages) or CUDA.
+# "explicit" limits each index to the packages named in [tool.uv.sources];
+# everything else still comes from PyPI.
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-gpu", extra = "gpu" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+# Change cu128 to the CUDA version that matches your driver and exists on the index
+[[tool.uv.index]]
+name = "pytorch-gpu"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -35,6 +61,12 @@ goodwoolf = [
 ]
 
 [project.optional-dependencies]
+cpu = [
+    "torch==2.11.0",
+]
+gpu = [
+    "torch==2.11.0",
+]
 publish = [
     "twine>=7.0.0",
     "wheel>=0.48.0",

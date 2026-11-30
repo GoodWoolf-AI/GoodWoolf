@@ -304,17 +304,35 @@ def _machine_remove(args):
 
 
 # ============================================================
+# IMAGE > CREATE
+# ============================================================
+def _image_create(args):
+    _run_action(
+        gw_machine.image_build,
+        dockerfile=args.dockerfile,
+        context=args.context,
+        image=args.image,
+        no_cache=args.no_cache,
+    )
+
+
+# ============================================================
+# IMAGE > REMOVE
+# ============================================================
+def _image_remove(args):
+    _run_action(gw_machine.image_remove, image=args.image)
+
+
+# ============================================================
 # CONTAINER > CREATE
 # ============================================================
 def _container_create(args):
     _run_action(
         gw_machine.container_create,
-        cpus=args.cpus,
-        mem=args.ram_size,
-        disk=args.disk_size,
-        size=args.swap_size,
-        volume=args.volume,
-        workdir=args.workdir,
+        host_dir=args.host_dir,
+        container_dir=args.container_dir,
+        work_dir=args.work_dir,
+        image=args.image,
     )
 
 
@@ -336,7 +354,7 @@ def _container_stop(args):
 # CONTAINER > SHELL
 # ============================================================
 def _container_shell(args):
-    _run_action(gw_machine.container_shell)
+    _run_action(gw_machine.container_shell, user=args.user)
 
 
 # ============================================================
@@ -612,6 +630,48 @@ def build_parser():
     machine_remove = machine_commands.add_parser("remove", help="Remove a Podman machine.")
     machine_remove.set_defaults(func=_machine_remove)
 
+    # IMAGE
+    image = commands.add_parser("image", help="Manage a Podman image.")
+    image_commands = image.add_subparsers(
+        dest="image_command",
+        required=True,
+        metavar="COMMAND",
+        parser_class=CommandParser,
+    )
+
+    image_create = image_commands.add_parser(
+        "create", help="Build a Podman image from a Dockerfile."
+    )
+    image_create.add_argument(
+        "--dockerfile",
+        default=None,
+        help="Dockerfile path. Defaults to Dockerfile in the build context.",
+    )
+    image_create.add_argument(
+        "--context",
+        default=None,
+        help="Build context directory. Defaults to the current directory.",
+    )
+    image_create.add_argument(
+        "--image",
+        default=None,
+        help="Image name/tag. Defaults to localhost/goodwoolf:latest.",
+    )
+    image_create.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Build without using cached layers.",
+    )
+    image_create.set_defaults(func=_image_create)
+
+    image_remove = image_commands.add_parser("remove", help="Remove a Podman image.")
+    image_remove.add_argument(
+        "--image",
+        default=None,
+        help="Image name/tag. Defaults to localhost/goodwoolf:latest.",
+    )
+    image_remove.set_defaults(func=_image_remove)
+
     # CONTAINER
     container = commands.add_parser("container", help="Manage a Podman container.")
     container_commands = container.add_subparsers(
@@ -623,38 +683,24 @@ def build_parser():
 
     container_create = container_commands.add_parser("create", help="Create a Podman container.")
     container_create.add_argument(
-        "--cpus",
-        type=int,
+        "--host-dir",
         default=None,
-        help="Container CPU count.",
+        help="Host directory to mount. Defaults to $HOME/.goodwoolf.",
     )
     container_create.add_argument(
-        "--disk-size",
-        type=int,
+        "--container-dir",
         default=None,
-        help="Container disk size in GiB.",
+        help="Container path for the mounted host directory. Defaults to /workspace.",
     )
     container_create.add_argument(
-        "--ram-size",
-        type=int,
-        default=None,
-        help="Container memory in GiB.",
-    )
-    container_create.add_argument(
-        "--swap-size",
-        type=int,
-        default=None,
-        help="Container swap in GiB.",
-    )
-    container_create.add_argument(
-        "--volume",
-        default=None,
-        help="Volume mapping in HOST:CONTAINER form. Defaults to the current directory:/workspace.",
-    )
-    container_create.add_argument(
-        "--workdir",
+        "--work-dir",
         default=None,
         help="Working directory inside the container. Defaults to /workspace.",
+    )
+    container_create.add_argument(
+        "--image",
+        default=None,
+        help="Container image. Defaults to localhost/goodwoolf:latest.",
     )
     container_create.set_defaults(func=_container_create)
 
@@ -665,6 +711,12 @@ def build_parser():
         ("remove", "Remove a Podman container.", _container_remove),
     ):
         subparser = container_commands.add_parser(name, help=description)
+        if name == "shell":
+            subparser.add_argument(
+                "--user",
+                default=None,
+                help="User to use inside the container.",
+            )
         subparser.set_defaults(func=handler)
 
     return parser
