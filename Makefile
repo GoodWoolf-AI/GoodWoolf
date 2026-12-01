@@ -6,11 +6,12 @@ ARTIFACT = goodwoolf-$(TAG).zip
 REPO 	?= $(shell git remote get-url origin | sed -E 's#^(git@|ssh://git@|https://)[^:/]+[:/]##; s#\.git$$##')
 MACHINE ?= goodwoolf-machine
 IMAGE 	?= localhost/goodwoolf:latest
-CONTAINER_USER ?=
-PYTHON_VERSION 	?= $(shell sed -n '1p' .python-version)
-MACHINE_ARGS 	?= --cpus 2 --memory 2096 --disk-size 500 --swap 0
-# real swap must be smaller than disk size
-MACHINE_SWAP 	?= 480
+CONTAINER_USER		?=
+PYTHON_VERSION		?= $(shell sed -n '1p' .python-version)
+MACHINE_ARGS 		?= --cpus 2 --memory 2096 --disk-size 500 --swap 0
+MACHINE_SWAP 		?= 480 # real swap must be smaller than disk size
+GOODWOOLF_DATA 		?= $(HOME)/.goodwoolf/data
+GOODWOOLF_MODELS 	?= $(HOME)/.goodwoolf/models
 
 # Setup Python environment
 .PHONY: setup
@@ -115,10 +116,14 @@ image-prune:
 container-list:
 	podman --connection $(MACHINE) ps -a
 container-create:
-	mkdir -p $(HOME)/.goodwoolf
+	mkdir -p $(HOME)/.goodwoolf $(GOODWOOLF_DATA) $(GOODWOOLF_MODELS)
 	podman --connection $(MACHINE) create \
 	--userns=keep-id --name goodwoolf \
+	--env GOODWOOLF_DATA=/app/data \
+	--env GOODWOOLF_MODELS=/app/models \
 	--volume $(HOME)/.goodwoolf:/app \
+	--volume $(GOODWOOLF_DATA):/app/data \
+	--volume $(GOODWOOLF_MODELS):/app/models \
 	--workdir /app --tty --interactive \
 	$(IMAGE)
 container-start:
