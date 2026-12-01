@@ -52,7 +52,7 @@ Learn more by following the online documentation:
   - [Model Poisoning Controls](https://docs.goodwoolf.ai/features/model-poisoning)
 - [Configure](https://docs.goodwoolf.ai/category/configure)
   - [Python Environment](https://docs.goodwoolf.ai/setup/environment)
-  - [Virtual Memory](https://docs.goodwoolf.ai/setup/virtual-memory)
+  - [Virtual Environment](https://docs.goodwoolf.ai/setup/virtual-environment)
 - [Usage](https://docs.goodwoolf.ai/category/usage)
   - [Naming Conventions](https://docs.goodwoolf.ai/usage/naming-conventions)
   - [Prepare training data](https://docs.goodwoolf.ai/usage/prepare-data)
