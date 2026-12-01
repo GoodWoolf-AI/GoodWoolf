@@ -3,7 +3,14 @@ export PATH := $(HOME)/.local/bin:$(PATH)
 VERSION  = $(shell sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
 TAG      = v$(VERSION)
 ARTIFACT = goodwoolf-$(TAG).zip
-REPO ?= $(shell git remote get-url origin | sed -E 's#^(git@|ssh://git@|https://)[^:/]+[:/]##; s#\.git$$##')
+REPO 	?= $(shell git remote get-url origin | sed -E 's#^(git@|ssh://git@|https://)[^:/]+[:/]##; s#\.git$$##')
+MACHINE ?= goodwoolf-machine
+IMAGE 	?= localhost/goodwoolf:latest
+CONTAINER_USER ?=
+PYTHON_VERSION 	?= $(shell sed -n '1p' .python-version)
+MACHINE_ARGS 	?= --cpus 2 --memory 2096 --disk-size 500 --swap 0
+# real swap must be smaller than disk size
+MACHINE_SWAP 	?= 480
 
 # Setup Python environment
 .PHONY: setup
@@ -49,6 +56,79 @@ install-dist:
 .PHONY: uninstall-dist
 uninstall-dist:
 	uv pip uninstall goodwoolf
+
+MACHINE_SWAP_SCRIPT = \
+	set -euo pipefail; \
+	if [ ! -f /var/swapfile ]; then \
+		FS_TYPE=$$(df -T /var | tail -n 1 | tr -s " " | cut -d " " -f 2); \
+		echo "Detected /var filesystem: $$FS_TYPE"; \
+		if [ "$$FS_TYPE" = "btrfs" ]; then \
+			btrfs filesystem mkswapfile --size $(MACHINE_SWAP)g /var/swapfile; \
+		else \
+			fallocate -l $(MACHINE_SWAP)G /var/swapfile; \
+			chmod 600 /var/swapfile; \
+			mkswap /var/swapfile; \
+		fi; \
+	fi; \
+	if ! swapon --show=NAME --noheadings | grep -q /var/swapfile; then \
+		swapon /var/swapfile; \
+	fi; \
+	touch /etc/fstab; \
+	grep -q /var/swapfile /etc/fstab || echo /var/swapfile none swap sw 0 0 >> /etc/fstab; \
+	swapon --show
+
+# Machine management
+.PHONY: machine-list machine-create machine-swap machine-start machine-stop machine-shell machine-remove
+machine-list:
+	podman machine ls
+machine-create:
+	podman machine init $(MACHINE_ARGS) $(MACHINE)
+	$(MAKE) machine-start
+	$(MAKE) machine-swap
+machine-swap:
+	printf '%s\n' '$(MACHINE_SWAP_SCRIPT)' | podman machine ssh $(MACHINE) sudo bash -s
+machine-start:
+	podman machine start $(MACHINE)
+machine-stop:
+	podman machine stop $(MACHINE)
+machine-shell:
+	podman machine ssh $(MACHINE)
+machine-remove:
+	podman machine rm -f $(MACHINE)
+
+# Image management
+.PHONY: image-list image-create image-remove
+image-list:
+	podman --connection $(MACHINE) images
+image-create:
+	podman --connection $(MACHINE) build \
+	--build-arg PYTHON_VERSION=$(PYTHON_VERSION) \
+	--tag $(IMAGE) \
+	--file Dockerfile .
+image-remove:
+	podman --connection $(MACHINE) rmi -f $(IMAGE)
+image-prune:
+	podman --connection goodwoolf-machine image prune -f
+
+# Container management
+.PHONY: container-list container-create container-start container-stop container-shell container-remove
+container-list:
+	podman --connection $(MACHINE) ps -a
+container-create:
+	mkdir -p $(HOME)/.goodwoolf
+	podman --connection $(MACHINE) create \
+	--userns=keep-id --name goodwoolf \
+	--volume $(HOME)/.goodwoolf:/app \
+	--workdir /app --tty --interactive \
+	$(IMAGE)
+container-start:
+	podman --connection $(MACHINE) start goodwoolf
+container-stop:
+	podman --connection $(MACHINE) stop goodwoolf
+container-shell:
+	podman --connection $(MACHINE) exec -it$(if $(CONTAINER_USER), --user $(CONTAINER_USER),) goodwoolf bash
+container-remove:
+	podman --connection $(MACHINE) rm -f goodwoolf
 
 .PHONY: check-gh
 check-gh:

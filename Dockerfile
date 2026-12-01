@@ -1,46 +1,40 @@
-FROM docker.io/library/ubuntu:24.04
+# syntax=docker/dockerfile:1
+ARG PYTHON_VERSION
+FROM python:${PYTHON_VERSION}-slim
 
-# Prevent interactive prompts during package installation
-ENV DEBIAN_FRONTEND=noninteractive
+# Standard OCI Image Annotations (https://opencontainers.org)
+LABEL org.opencontainers.image.title="goodwoolf" \
+      org.opencontainers.image.description="GoodWoolf Core runtime image" \
+      org.opencontainers.image.source="https://github.com/GoodWoolf-AI/GoodWoolf.core" \
+      org.opencontainers.image.licenses="MIT"
 
-# Install Python, git, curl, and certificates
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3 \
-    python3-pip \
-    python3-venv \
-    vim \
-    git \
-    curl \
-    ca-certificates \
+# Install system packages
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends procps \
     && rm -rf /var/lib/apt/lists/*
 
-# Install uv globally so any user (root or ubuntu) can access it
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+# Copy the uv binary
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
-WORKDIR /workspace
+# Configure uv to install into system Python
+ENV UV_PROJECT_ENVIRONMENT="/usr/local" \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy
 
-# Set up workspace and environment variables
-ENV HOST_HOME=/workspace \
-    GOODWOOLF_DATA=/workspace/data \
-    GOODWOOLF_MODELS=/workspace/models \
-    UV_PYTHON_INSTALL_DIR=/opt/uv/python
+WORKDIR /app
 
-RUN mkdir -p /opt/goodwoolf /opt/uv/python
+# Copy project metadata and source into ./install/
+COPY pyproject.toml uv.lock .python-version README.md ./install/
+COPY src/ ./install/src/
 
-# Install project dependencies
-COPY pyproject.toml /opt/goodwoolf/
-COPY .python-version /opt/goodwoolf/
-COPY uv.lock /opt/goodwoolf/
-RUN uv sync --project /opt/goodwoolf/ --frozen --inexact --no-install-project --extra cpu \
-    && chmod -R a+rX /opt/uv/python
+# Install dependencies + project + `cpu` extra into /usr/local, then clean ./install
+RUN uv sync --project ./install \
+    --frozen --no-cache --no-dev --no-editable \
+    --extra cpu \
+    && rm -rf ./install
 
-# Install project
-COPY README.md /opt/goodwoolf/
-COPY src/ /opt/goodwoolf/src/
-RUN uv sync --project /opt/goodwoolf --frozen --inexact --extra cpu # --no-editable
+# Run as non-root user (OCI / container security best practice)
+RUN useradd --create-home --shell /bin/bash appuser
+USER appuser
 
-# Activate env in bash
-RUN echo 'source /opt/goodwoolf/.venv/bin/activate' >> /home/ubuntu/.bashrc
-
-# Keep container running by default (useful for podman exec)
 CMD ["sleep", "infinity"]
