@@ -8,17 +8,21 @@ mask) and when RL extracts the verifiable ``#### <answer>`` reward.
 Each output line is one problem::
 
     {"messages": [{"role": "user", "content": <question>},
-                  {"role": "assistant", "content": [{"type": "text", ...},
-                                                    {"type": "python", ...},
-                                                    {"type": "python_output", ...}]}],
+                  {"role": "assistant", "content": <text>,
+                   "tool_calls": [{"id": ..., "type": "function",
+                                   "function": {"name": "calculator",
+                                                "arguments": {"expression": ...}}}]},
+                  {"role": "tool", "tool_call_id": ..., "content": <result>},
+                  ...],
+     "tools": [<calculator function schema>],
      "question": <question>,
      "answer": <final numeric answer, e.g. "72">,
      "source": "gsm8k"
 
-``messages`` uses GoodWoolf's conversation format: calculator annotations
-(``<<expr=result>>``) become tool-call parts, so the tokenizer can render the
-same ``<|python_start|>`` / ``<|output_start|>`` structure during SFT and RL.
-``answer`` is the number after ``####`` used by the verifiable RL reward.
+``messages`` uses the HF/OpenAI tool-calling format: calculator annotations
+(``<<expr=result>>``) are re-encoded on the fly into assistant ``tool_calls``
+and ``role:"tool"`` result messages. ``answer`` is the number after ``####``
+used by the verifiable RL reward.
 
 The fetched splits are preserved: each is written to its own ``<split>.parquet``
 (``train.parquet``, ``test.parquet``). ``load_data(split)`` loads a single split and
@@ -35,7 +39,7 @@ import argparse
 from itertools import islice
 from pathlib import Path
 
-from goodwoolf.utils.common import record_text
+from goodwoolf.utils.converse import record_text
 from goodwoolf.utils.data import JsonDataset, prepare_json_splits, split_files
 from goodwoolf.utils.system import dataset_path
 
@@ -56,6 +60,25 @@ ANSWER_RE = re.compile(r"####\s*(-?[0-9][0-9,]*(?:\.[0-9]+)?)")
 
 # GoodWoolf calculator annotations.
 CALC_RE = re.compile(r"(<<[^>]+>>)")
+
+# OpenAI/HF function schema for the calculator tool used by GSM8K.
+CALCULATOR_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "calculator",
+        "description": "Evaluate a basic arithmetic expression and return the result.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "expression": {
+                    "type": "string",
+                    "description": "The arithmetic expression to evaluate, e.g. '48/2'.",
+                }
+            },
+            "required": ["expression"],
+        },
+    },
+}
 
 
 def fetch():
@@ -81,13 +104,17 @@ def prepare():
 
 
 def _conversation(row):
-    """Build one GoodWoolf conversation record from a GSM8K row."""
+    """Build one GoodWoolf conversation record from a GSM8K row.
+
+    Calculator annotations are re-encoded on the fly into HF/OpenAI-style
+    assistant tool calls and tool result messages.
+    """
     question = row["question"].strip()
+    messages = [{"role": "user", "content": question}]
+    messages.extend(_solution_messages(row["answer"]))
     return {
-        "messages": [
-            {"role": "user", "content": question},
-            {"role": "assistant", "content": _split_solution(row["answer"])},
-        ],
+        "messages": messages,
+        "tools": [CALCULATOR_TOOL],
         "question": question,
         "answer": _final_answer(row["answer"]),
         "source": "gsm8k",
@@ -100,31 +127,16 @@ def _final_answer(answer):
     return match.group(1).replace(",", "") if match else None
 
 
-def _split_solution(answer):
-    """Split GSM8K calculator annotations (``<<expr=result>>``) into GoodWoolf
-    assistant content parts.
+def _solution_messages(answer):
+    """Convert GSM8K ``<<expr=result>>`` calculator annotations into messages.
 
-    The GSM8K dataset embeds calculator expressions as ``<<expr=result>>`` markers.
-    This function parses those markers and returns a list of part dictionaries
-    matching the GoodWoolf format::
-
-        [{"type": "python",   "text": "expr"},
-         {"type": "python_output", "text": "result"}]
-
-    Plain text between markers is returned as ``{"type": "text", "text": "..."}``.
-
-    Parameters
-    ----------
-    answer : str
-        A GSM8K problem's answer string, possibly containing ``<<expr=result>>`` markers.
-
-    Returns
-    -------
-    list[dict]
-        A list of part dictionaries, each with ``"type"`` and ``"text"`` keys.
-        Types are ``"python"``, ``"python_output"``, or ``"text"``.
+    Each annotation becomes an assistant ``tool_calls`` entry plus a
+    ``role:"tool"`` result message. Plain text between annotations becomes
+    assistant content. The returned list contains only assistant/tool messages.
     """
-    parts = []
+    messages = []
+    assistant = {"role": "assistant", "content": "", "tool_calls": []}
+    call_index = 0
     for part in CALC_RE.split(answer):
         if part.startswith("<<") and part.endswith(">>"):
             inner = part[2:-2]
@@ -132,11 +144,31 @@ def _split_solution(answer):
                 expr, result = inner.rsplit("=", 1)
             else:
                 expr, result = inner, ""
-            parts.append({"type": "python", "text": expr})
-            parts.append({"type": "python_output", "text": result})
+            call_id = f"call_{call_index}"
+            call_index += 1
+            assistant["tool_calls"].append(
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {
+                        "name": "calculator",
+                        "arguments": {"expression": expr.strip()},
+                    },
+                }
+            )
+            messages.append(assistant)
+            messages.append(
+                {"role": "tool", "tool_call_id": call_id, "content": result.strip()}
+            )
+            assistant = {"role": "assistant", "content": "", "tool_calls": []}
         else:
-            parts.append({"type": "text", "text": part})
-    return parts
+            assistant["content"] += part
+    if assistant["content"] or assistant["tool_calls"]:
+        messages.append(assistant)
+    for message in messages:
+        if message.get("role") == "assistant" and not message.get("tool_calls"):
+            message.pop("tool_calls", None)
+    return messages
 
 
 def load_data(split=None):
@@ -159,9 +191,7 @@ def metadata(split=None):
         for record in dataset:
             count += 1
             for message in record["messages"]:
-                content = message["content"]
-                if isinstance(content, list):
-                    total_tools += sum(part["type"] == "python" for part in content)
+                total_tools += len(message.get("tool_calls") or [])
             total_chars += len(record_text(record))
             if record["answer"] is None:
                 missing_answers += 1

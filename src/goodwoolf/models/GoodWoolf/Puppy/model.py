@@ -10,7 +10,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from goodwoolf.utils.common import get_bos_token_id
+from goodwoolf.utils.converse import get_bos_token_id
 from goodwoolf.utils.models import model_name_from_path
 
 

@@ -1,7 +1,10 @@
 """Puppy tokenizer, trained with rustbpe and used with tiktoken."""
 
+import json
 import os
 import pickle
+import re
+import shutil
 from functools import lru_cache
 from pathlib import Path
 
@@ -9,10 +12,16 @@ from goodwoolf.utils.system import tokenizer_path
 
 SPECIAL_TOKENS = [
     "<|bos|>",
+    "<|system_start|>",
+    "<|system_end|>",
     "<|user_start|>",
     "<|user_end|>",
     "<|assistant_start|>",
     "<|assistant_end|>",
+    "<|tool_call_start|>",
+    "<|tool_call_end|>",
+    "<|tool_result_start|>",
+    "<|tool_result_end|>",
     "<|python_start|>",
     "<|python_end|>",
     "<|output_start|>",
@@ -21,8 +30,96 @@ SPECIAL_TOKENS = [
 
 SPLIT_PATTERN = r"""'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}+|\p{N}{1,2}| ?[^\s\p{L}\p{N}]++[\r\n]*|\s*[\r\n]|\s+(?!\S)|\s+"""
 
+_GEN_START = "<|gw_gen_start|>"
+_GEN_END = "<|gw_gen_end|>"
+_GENERATION_TAG = re.compile(r"\{%(-?)\s*generation\s*(-?)%\}")
+_ENDGENERATION_TAG = re.compile(r"\{%(-?)\s*endgeneration\s*(-?)%\}")
 
-class Tokenizer:
+
+def _chat_template_path():
+    return Path(__file__).parent / "config" / "chat_template.jinja"
+
+
+@lru_cache(maxsize=1)
+def _load_chat_template():
+    return _chat_template_path().read_text(encoding="utf-8")
+
+
+def _replace_tag(template, pattern, literal):
+    def replace(match):
+        return "{{" + match.group(1) + " " + repr(literal) + " " + match.group(2) + "}}"
+
+    return pattern.sub(replace, template)
+
+
+@lru_cache(maxsize=8)
+def _compile_chat_template(template):
+    import jinja2
+    from datetime import datetime
+    from jinja2.sandbox import ImmutableSandboxedEnvironment
+
+    def raise_exception(message):
+        raise ValueError(message)
+
+    def tojson(value, ensure_ascii=False, indent=None, separators=None, sort_keys=False):
+        return json.dumps(
+            value,
+            ensure_ascii=ensure_ascii,
+            indent=indent,
+            separators=separators,
+            sort_keys=sort_keys,
+        )
+
+    def strftime_now(fmt):
+        return datetime.now().strftime(fmt)
+
+    environment = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)
+    environment.filters["tojson"] = tojson
+    environment.globals["raise_exception"] = raise_exception
+    environment.globals["strftime_now"] = strftime_now
+    source = _replace_tag(template, _ENDGENERATION_TAG, _GEN_END)
+    source = _replace_tag(source, _GENERATION_TAG, _GEN_START)
+    return environment.from_string(source)
+
+
+def _generation_encoder(enc):
+    import tiktoken
+
+    sentinels = {_GEN_START: enc.n_vocab, _GEN_END: enc.n_vocab + 1}
+    special_tokens = dict(enc._special_tokens)
+    special_tokens.update(sentinels)
+    encoder = tiktoken.Encoding(
+        name=f"{enc.name or 'puppy'}_generation",
+        pat_str=enc._pat_str,
+        mergeable_ranks=enc._mergeable_ranks,
+        special_tokens=special_tokens,
+    )
+    return encoder, sentinels
+
+
+@lru_cache(maxsize=1)
+def _bytes_to_unicode():
+    bs = (
+        list(range(ord("!"), ord("~") + 1))
+        + list(range(ord("¡"), ord("¬") + 1))
+        + list(range(ord("®"), ord("ÿ") + 1))
+    )
+    cs = bs[:]
+    n = 0
+    for b in range(2**8):
+        if b not in bs:
+            bs.append(b)
+            cs.append(2**8 + n)
+            n += 1
+    return dict(zip(bs, [chr(c) for c in cs]))
+
+
+def _bytes_to_key(token_bytes):
+    encoder = _bytes_to_unicode()
+    return "".join(encoder[b] for b in token_bytes)
+
+
+class _Tokenizer:
     def __init__(self, model_name):
         path = Path(tokenizer_path(model_name)) / "tokenizer.pkl"
         if not path.exists():
@@ -31,17 +128,20 @@ class Tokenizer:
             )
         with open(path, "rb") as f:
             self.enc = pickle.load(f)
+        self._init_ids()
+
+    def _init_ids(self):
         self.bos_token_id = self.enc.encode_single_token("<|bos|>")
         self.eos_token_id = self.bos_token_id
         self.pad_token_id = self.bos_token_id
+        self.chat_template = _load_chat_template()
+        self._template_encoder = _generation_encoder(self.enc)
 
     @classmethod
     def from_encoding(cls, enc):
         tokenizer = cls.__new__(cls)
         tokenizer.enc = enc
-        tokenizer.bos_token_id = tokenizer.enc.encode_single_token("<|bos|>")
-        tokenizer.eos_token_id = tokenizer.bos_token_id
-        tokenizer.pad_token_id = tokenizer.bos_token_id
+        tokenizer._init_ids()
         return tokenizer
 
     @classmethod
@@ -75,6 +175,9 @@ class Tokenizer:
     def get_vocab_size(self):
         return self.enc.n_vocab
 
+    def __len__(self):
+        return self.enc.n_vocab
+
     def get_special_tokens(self):
         return self.enc.special_tokens_set
 
@@ -88,80 +191,55 @@ class Tokenizer:
     def get_bos_token_id(self):
         return self.bos_token_id
 
-    def render_conversation(self, conversation, max_tokens=2048):
-        if conversation["messages"][0]["role"] == "system":
-            system = conversation["messages"][0]["content"]
-            user = conversation["messages"][1]["content"]
-            messages = [{"role": "user", "content": f"{system}\n\n{user}"}] + conversation["messages"][2:]
-        else:
-            messages = conversation["messages"]
-
+    def _encode_generation(self, text):
+        encoder, sentinels = self._template_encoder
+        start_id = sentinels[_GEN_START]
+        end_id = sentinels[_GEN_END]
         ids, mask = [], []
-
-        def add_tokens(token_ids, mask_val):
-            if isinstance(token_ids, int):
-                token_ids = [token_ids]
-            ids.extend(token_ids)
-            mask.extend([mask_val] * len(token_ids))
-
-        bos = self.get_bos_token_id()
-        user_start = self.encode_special("<|user_start|>")
-        user_end = self.encode_special("<|user_end|>")
-        assistant_start = self.encode_special("<|assistant_start|>")
-        assistant_end = self.encode_special("<|assistant_end|>")
-        python_start = self.encode_special("<|python_start|>")
-        python_end = self.encode_special("<|python_end|>")
-        output_start = self.encode_special("<|output_start|>")
-        output_end = self.encode_special("<|output_end|>")
-
-        add_tokens(bos, 0)
-        for i, message in enumerate(messages):
-            role = message["role"]
-            assert role == ("user" if i % 2 == 0 else "assistant"), f"Message {i} is from {role}"
-            content = message["content"]
-            if role == "user":
-                add_tokens(user_start, 0)
-                add_tokens(self.encode(content), 0)
-                add_tokens(user_end, 0)
+        in_generation = False
+        for token_id in encoder.encode(text, allowed_special="all"):
+            if token_id == start_id:
+                in_generation = True
                 continue
+            if token_id == end_id:
+                in_generation = False
+                continue
+            ids.append(token_id)
+            mask.append(1 if in_generation else 0)
+        return ids, mask
 
-            add_tokens(assistant_start, 0)
-            if isinstance(content, str):
-                add_tokens(self.encode(content), 1)
-            else:
-                for part in content:
-                    part_ids = self.encode(part["text"])
-                    if part["type"] == "text":
-                        add_tokens(part_ids, 1)
-                    elif part["type"] == "python":
-                        add_tokens(python_start, 1)
-                        add_tokens(part_ids, 1)
-                        add_tokens(python_end, 1)
-                    elif part["type"] == "python_output":
-                        add_tokens(output_start, 0)
-                        add_tokens(part_ids, 0)
-                        add_tokens(output_end, 0)
-                    else:
-                        raise ValueError(f"Unknown part type: {part['type']}")
-            add_tokens(assistant_end, 1)
-
-        return ids[:max_tokens], mask[:max_tokens]
-
-    def render_prompt(self, messages, max_tokens=2048):
-        ids, _ = self.render_conversation(
-            {"messages": list(messages) + [{"role": "assistant", "content": ""}]},
-            max_tokens=max_tokens,
+    def apply_chat_template(
+        self,
+        conversation,
+        chat_template=None,
+        add_generation_prompt=False,
+        tokenize=True,
+        return_dict=False,
+        return_assistant_tokens_mask=False,
+        **kwargs,
+    ):
+        messages = (
+            conversation["messages"]
+            if isinstance(conversation, dict) and "messages" in conversation
+            else list(conversation)
         )
-        assistant_start = self.encode_special("<|assistant_start|>")
-        assistant_end = self.encode_special("<|assistant_end|>")
-        if ids and ids[-1] == assistant_end:
-            ids.pop()
-        if len(ids) >= max_tokens:
-            ids = ids[:-1]
-        if not ids or ids[-1] != assistant_start:
-            ids.append(assistant_start)
+        template = chat_template or self.chat_template
+        text = _compile_chat_template(template).render(
+            messages=messages,
+            tools=kwargs.get("tools"),
+            documents=kwargs.get("documents"),
+            bos_token=SPECIAL_TOKENS[0],
+            add_generation_prompt=add_generation_prompt,
+        )
+        if not tokenize:
+            return text
+        ids, mask = self._encode_generation(text)
+        if return_dict:
+            result = {"input_ids": ids}
+            if return_assistant_tokens_mask:
+                result["assistant_masks"] = mask
+            return result
         return ids
-
 
     def encode(self, text, prepend=None, append=None, num_threads=8):
         if prepend is not None:
@@ -204,3 +282,129 @@ class Tokenizer:
         os.makedirs(tokenizer_dir, exist_ok=True)
         with open(os.path.join(tokenizer_dir, "tokenizer.pkl"), "wb") as f:
             pickle.dump(self.enc, f)
+
+    def save_pretrained(self, save_directory):
+        from tokenizers import Regex, Tokenizer as HFTokenizer
+        from tokenizers.decoders import ByteLevel as ByteLevelDecoder
+        from tokenizers.models import BPE
+        from tokenizers.pre_tokenizers import ByteLevel, Sequence, Split
+        from tokenizers.processors import ByteLevel as ByteLevelProcessor
+
+        save_directory = Path(save_directory)
+        save_directory.mkdir(parents=True, exist_ok=True)
+
+        mergeable_ranks = self.enc._mergeable_ranks
+        vocab = {
+            _bytes_to_key(token_bytes): token_id
+            for token_bytes, token_id in mergeable_ranks.items()
+        }
+        merges = []
+        for token_bytes, _token_id in sorted(mergeable_ranks.items(), key=lambda item: item[1]):
+            if len(token_bytes) < 2:
+                continue
+            pair = None
+            for i in range(1, len(token_bytes)):
+                left = token_bytes[:i]
+                right = token_bytes[i:]
+                if left in mergeable_ranks and right in mergeable_ranks:
+                    pair = (_bytes_to_key(left), _bytes_to_key(right))
+                    break
+            if pair is None:
+                raise ValueError(f"Could not reconstruct BPE merge for token: {token_bytes!r}")
+            merges.append(pair)
+
+        hf_tokenizer = HFTokenizer(BPE(vocab=vocab, merges=merges, dropout=None, unk_token=None, continuing_subword_prefix="", end_of_word_suffix="", fuse_unk=False))
+        hf_tokenizer.pre_tokenizer = Sequence([
+            Split(Regex(SPLIT_PATTERN), "isolated"),
+            ByteLevel(add_prefix_space=False, trim_offsets=True, use_regex=False),
+        ])
+        hf_tokenizer.decoder = ByteLevelDecoder()
+        hf_tokenizer.post_processor = ByteLevelProcessor(trim_offsets=False)
+        added = []
+        for i, name in enumerate(SPECIAL_TOKENS):
+            added.append({"id": len(vocab) + i, "content": name, "single_word": False, "lstrip": False, "rstrip": False, "normalized": False, "special": True})
+        model = json.loads(hf_tokenizer.to_str())
+        model["added_tokens"] = added
+        (save_directory / "tokenizer.json").write_text(json.dumps(model, ensure_ascii=False), encoding="utf-8")
+
+        template = _load_chat_template()
+        config = {
+            "add_prefix_space": False,
+            "added_tokens_decoder": {
+                str(tok["id"]): {
+                    "content": tok["content"],
+                    "lstrip": tok["lstrip"],
+                    "normalized": tok["normalized"],
+                    "rstrip": tok["rstrip"],
+                    "single_word": tok["single_word"],
+                    "special": tok["special"],
+                }
+                for tok in added
+            },
+            "bos_token": "<|bos|>",
+            "eos_token": "<|bos|>",
+            "pad_token": "<|bos|>",
+            "clean_up_tokenization_spaces": False,
+            "model_max_length": 1000000000000000019884624838656,
+            "tokenizer_class": "PreTrainedTokenizerFast",
+            "chat_template": template,
+        }
+        (save_directory / "tokenizer_config.json").write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        (save_directory / "chat_template.jinja").write_text(template, encoding="utf-8")
+
+
+class Tokenizer:
+    def __init__(self, model_name):
+        path = Path(tokenizer_path(model_name))
+        try:
+            from transformers import AutoTokenizer
+
+            self.tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
+        except Exception:
+            self.tokenizer = _Tokenizer.from_directory(str(path))
+
+    def __getattr__(self, name):
+        if name == "tokenizer":
+            raise AttributeError(name)
+        return getattr(self.tokenizer, name)
+
+    def __call__(self, *args, **kwargs):
+        return self.tokenizer(*args, **kwargs)
+
+    def __len__(self):
+        return len(self.tokenizer)
+
+    @classmethod
+    def train_from_iterator(cls, text_iterator, vocab_size):
+        backend = _Tokenizer.train_from_iterator(text_iterator, vocab_size)
+        tokenizer = cls.__new__(cls)
+        tokenizer.tokenizer = backend
+        return tokenizer
+
+    @classmethod
+    def from_directory(cls, tokenizer_dir):
+        backend = _Tokenizer.from_directory(tokenizer_dir)
+        tokenizer = cls.__new__(cls)
+        tokenizer.tokenizer = backend
+        return tokenizer
+
+    @classmethod
+    def from_encoding(cls, enc):
+        backend = _Tokenizer.from_encoding(enc)
+        tokenizer = cls.__new__(cls)
+        tokenizer.tokenizer = backend
+        return tokenizer
+
+    def save(self, tokenizer_dir):
+        backend = getattr(self, "tokenizer", None)
+        if isinstance(backend, _Tokenizer):
+            backend.save(tokenizer_dir)
+            return
+        raise ValueError("Tokenizer backend does not support save()")
+
+    def save_pretrained(self, save_directory):
+        backend = getattr(self, "tokenizer", None)
+        if isinstance(backend, _Tokenizer):
+            backend.save_pretrained(save_directory)
+            return
+        raise ValueError("Tokenizer backend does not support save_pretrained()")

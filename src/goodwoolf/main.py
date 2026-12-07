@@ -5,7 +5,7 @@ import argparse
 from pathlib import Path
 import sys
 
-import goodwoolf.utils.common as gw_common
+import goodwoolf.utils.converse as gw_converse
 import goodwoolf.utils.models as gw_models
 import goodwoolf.utils.ledger as gw_ledger
 from goodwoolf.utils.system import import_file, model_path
@@ -41,13 +41,6 @@ def _error(message):
     raise SystemExit(2)
 
 
-def _run_action(action, *args, **kwargs):
-    try:
-        action(*args, **kwargs)
-    except Exception as e:
-        _error(str(e))
-
-
 def _load_module(path, package_name):
     import_file(str(path), package_name)
     return sys.modules[package_name]
@@ -79,37 +72,37 @@ def _dataset_module(args):
 # ============================================================
 def _vendor_list(args):
     if args.remote and args.remote.lower() == "hf":
-        _run_action(gw_models.list_remote_vendors)
+        gw_models.list_remote_vendors()
     else:
-        _run_action(gw_models.list_vendors)
+        gw_models.list_vendors()
 
 
 # ============================================================
 # LEDGER > CREATE
 # ============================================================
 def _ledger_create(args):
-    _run_action(gw_ledger.create_entry, args.model_name, operator=args.stage.upper())
+    gw_ledger.create_entry(args.model_name, operator=args.stage.upper())
 
 
 # ============================================================
 # LEDGER > CHECK
 # ============================================================
 def _ledger_check(args):
-    _run_action(gw_ledger.check_entry, args.model_name)
+    gw_ledger.check_entry(args.model_name)
 
 
 # ============================================================
 # PULL
 # ============================================================
 def _pull(args):
-    _run_action(gw_ledger.pull_model, args.model_name, args.model_id)
+    gw_ledger.pull_model(args.model_name, args.model_id)
 
 
 # ============================================================
 # CHECKOUT
 # ============================================================
 def _checkout(args):
-    _run_action(gw_ledger.model_checkout, args.model_name, args.model_id)
+    gw_ledger.model_checkout(args.model_name, args.model_id)
 
 
 # ============================================================
@@ -117,28 +110,27 @@ def _checkout(args):
 # ============================================================
 def _model_list(args):
     if args.remote and args.remote.lower() == "hf":
-        _run_action(gw_models.list_remote_models, args.vendor)
+        gw_models.list_remote_models(args.vendor)
     elif args.vendor:
         if "/" in args.vendor:
             _error("Use a vendor name with `gw model list`, not <vendor>/<model>.")
-        _run_action(gw_models.list_models, args.vendor)
+        gw_models.list_models(args.vendor)
     else:
-        _run_action(gw_models.list_all_models)
+        gw_models.list_all_models()
 
 
 # ============================================================
 # MODEL > CONFIG
 # ============================================================
 def _model_config(args):
-    _run_action(gw_models.create_model, args.model_name, config=True, template=None, weights=False)
+    gw_models.create_model(args.model_name, config=True, template=None, weights=False)
 
 
 # ============================================================
 # MODEL > TEMPLATE
 # ============================================================
 def _model_template(args):
-    _run_action(
-        gw_models.create_model,
+    gw_models.create_model(
         args.model_name,
         config=False,
         template=args.template,
@@ -150,7 +142,7 @@ def _model_template(args):
 # MODEL > WEIGHTS
 # ============================================================
 def _model_weights(args):
-    _run_action(gw_models.create_model, args.model_name, config=False, template=None, weights=True)
+    gw_models.create_model(args.model_name, config=False, template=None, weights=True)
 
 
 # ============================================================
@@ -158,7 +150,7 @@ def _model_weights(args):
 # ============================================================
 def _run(args):
     load_path = args.load_path or model_path(args.model_name)
-    response = gw_models.generate(args.model_name, load_path, args.prompt, args.max_tokens)
+    response = gw_converse.generate(args.model_name, load_path, args.prompt, args.max_tokens)
     print(f"Output:\n{response}")
 
 
@@ -166,8 +158,7 @@ def _run(args):
 # CHAT
 # ============================================================
 def _chat(args):
-    _run_action(
-        gw_common.chat,
+    gw_converse.chat(
         args.model_name,
         max_tokens=args.max_tokens,
         temperature=args.temperature,
@@ -180,8 +171,7 @@ def _chat(args):
 # MERGE
 # ============================================================
 def _merge(args):
-    _run_action(
-        gw_models.merge,
+    gw_models.merge(
         args.model_name,
         args.data_name,
         args.model_id,
@@ -195,7 +185,7 @@ def _merge(args):
 # DATASET > LIST
 # ============================================================
 def _dataset_list(args):
-    _run_action(gw_models.list_datasets)
+    gw_models.list_datasets()
 
 
 # ============================================================
@@ -258,7 +248,7 @@ def _train(args):
 def _save(args):
     save_path = gw_models.model_path(args.model_name)
     load_path = args.load_path or save_path + "/chpt.pt"
-    _run_action(gw_models.save_model, args.model_name, save_path, load_path)
+    gw_models.save_model(args.model_name, save_path, load_path)
 
 
 # ============================================================
@@ -497,7 +487,10 @@ def main(argv=None):
 
     handler = getattr(args, "func", None)
     if handler is not None:
-        handler(args)
+        try:
+            handler(args)
+        except Exception as e:
+            _error(str(e))
 
 
 if __name__ == "__main__":

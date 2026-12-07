@@ -31,6 +31,11 @@ def main(argv=None):
     parser.add_argument("--max-chars", type=int, default=tok_config.get("max_chars", 2_000_000_000))
     parser.add_argument("--doc-cap", type=int, default=tok_config.get("doc_cap", 10_000))
     parser.add_argument("--vocab-size", type=int, default=tok_config.get("vocab_size", 32768))
+    parser.add_argument(
+        "--save-pretrained",
+        action="store_true",
+        help="Save HF-format tokenizer.json, tokenizer_config.json, and chat_template.jinja with generation markers",
+    )
     args = parser.parse_args(argv)
     args.model_name = model_name
 
@@ -50,8 +55,15 @@ def main(argv=None):
 
     path = Path(tokenizer_path(model_name))
     path.mkdir(parents=True, exist_ok=True)
+    for name in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja"):
+        stale = path / name
+        if stale.exists():
+            stale.unlink()
     tokenizer.save(path)
     print(f"Saved tokenizer to {path / 'tokenizer.pkl'}", flush=True)
+    if args.save_pretrained:
+        tokenizer.save_pretrained(path)
+        print(f"Saved HF tokenizer to {path}", flush=True)
 
     special_ids = set(tokenizer.encode_special(token) for token in tokenizer.get_special_tokens())
     token_bytes = []

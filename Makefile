@@ -18,6 +18,11 @@ GOODWOOLF_MODELS 	?= $(HOME)/.goodwoolf/models
 setup:
 	uv sync
 
+# Run the test suite
+.PHONY: test
+test:
+	uv run --extra dev pytest -q
+
 # Install publish dependencies (twine, wheel)
 .PHONY: setup-publish
 setup-publish:

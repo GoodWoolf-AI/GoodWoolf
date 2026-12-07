@@ -6,7 +6,7 @@ import time
 import torch
 
 from goodwoolf.utils import training
-from goodwoolf.utils.common import get_pad_token_id
+from goodwoolf.utils.converse import generation_budget, get_pad_token_id
 from goodwoolf.utils.data import RLDataLoader, load_data
 from goodwoolf.utils.models import load_config, model_name_from_path
 from goodwoolf.utils.system import model_path
@@ -94,6 +94,7 @@ class Trainer:
     def sample_rollout(self, update):
         tc = self.train_config
         prompt_ids, answer = self.train_loader.next_batch()
+        new_tokens = generation_budget(self.model, len(prompt_ids), tc.max_new_tokens)
         example_idx = self.example_idx
         self.example_idx += 1
         self.model.eval()
@@ -101,7 +102,7 @@ class Trainer:
             self.tokenizer,
             prompt_ids,
             num_samples=tc.num_samples,
-            max_new_tokens=tc.max_new_tokens,
+            max_new_tokens=new_tokens,
             temperature=tc.temperature,
             top_k=tc.top_k,
             do_sample=True,
@@ -124,11 +125,12 @@ class Trainer:
         num_examples = 0
         for example_idx in range(tc.eval_examples):
             tokens, answer = self.val_loader.next_batch()
+            new_tokens = generation_budget(self.model, len(tokens), tc.max_new_tokens)
             sequences, _ = self.model.generate(
                 self.tokenizer,
                 tokens,
                 num_samples=k_max,
-                max_new_tokens=tc.max_new_tokens,
+                max_new_tokens=new_tokens,
                 temperature=tc.temperature,
                 top_k=tc.top_k,
                 do_sample=True,

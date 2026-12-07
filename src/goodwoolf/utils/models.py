@@ -10,7 +10,6 @@ from pathlib import Path
 from huggingface_hub import HfApi
 from collections import defaultdict
 
-from goodwoolf.utils.common import render_prompt
 from goodwoolf.utils.system import checkpoint_path, copy_dir, dataset_path, model_path
 
 HF_API = HfApi()
@@ -285,32 +284,6 @@ def load_model(model_name, load_path):
 
     model.load_state_dict(state_dict, strict=False)
     return model
-
-
-@torch.inference_mode()
-def generate(model_name, load_path, prompt, max_tokens):
-    """Generate text from a prompt using the model."""
-    configs = load_config(model_name)
-    model = load_model(model_name, load_path)
-    model.eval()
-
-    tokenizer = configs["tokenizer"]
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = model.to(device)
-
-    prompt_ids = render_prompt(tokenizer, [{"role": "user", "content": prompt}])
-    if not prompt_ids:
-        raise ValueError("Prompt rendered to an empty token sequence")
-    sequences, _ = model.generate(
-        tokenizer,
-        prompt_ids,
-        num_samples=1,
-        max_new_tokens=max_tokens,
-        temperature=0.7,
-        top_k=50,
-        do_sample=True,
-    )
-    return tokenizer.decode(sequences[0][len(prompt_ids):], skip_special_tokens=True)
 
 
 @torch.no_grad()

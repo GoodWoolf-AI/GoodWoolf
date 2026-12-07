@@ -11,7 +11,7 @@ from pathlib import Path
 
 import torch
 
-from goodwoolf.utils.common import get_bos_token_id, render_conversation, render_prompt
+from goodwoolf.utils.converse import get_bos_token_id, render_conversation, render_prompt
 from goodwoolf.utils.models import DATASET_BASE
 from goodwoolf.utils.system import ensure_dir, import_file
 
@@ -525,7 +525,7 @@ class SFTDataLoader:
         if record is None:
             return None
         self.record_index += 1
-        return render_conversation(self.tokenizer, record, max_tokens=self.max_seq_len)
+        return render_conversation(self.tokenizer, record)
 
     def _ensure_buffer(self):
         while len(self.buffer) < self.buffer_size and not self._finished:
@@ -650,7 +650,12 @@ class RLDataLoader:
         messages = list(conversation["messages"])
         if messages and messages[-1]["role"] == "assistant":
             messages.pop()
-        prompt_ids = render_prompt(self.tokenizer, messages)
+        prompt_ids = render_prompt(
+            self.tokenizer,
+            messages,
+            tools=conversation.get("tools"),
+            documents=conversation.get("documents"),
+        )
         answer = conversation["answer"]
         return prompt_ids, answer
 

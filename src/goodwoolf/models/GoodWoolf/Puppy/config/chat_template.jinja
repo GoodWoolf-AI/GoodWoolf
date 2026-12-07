@@ -1,0 +1,55 @@
+{%- set ns = namespace(system=None, messages=messages) -%}
+{%- if messages and messages[0]['role'] == 'system' -%}
+{%- set ns.system = messages[0]['content'] -%}
+{%- set ns.messages = messages[1:] -%}
+{%- endif -%}
+{{- bos_token -}}
+{%- if ns.system or tools or documents -%}
+<|system_start|>
+{%- if ns.system -%}{{- ns.system -}}{%- endif -%}
+{%- if tools -%}
+{{- '\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>' -}}
+{%- for tool in tools -%}
+{{- '\n' -}}{{- tool | tojson -}}
+{%- endfor -%}
+{{- '\n</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{"name": <function-name>, "arguments": <args-json-object>}\n</tool_call>' -}}
+{%- endif -%}
+{%- if documents -%}
+{{- '\n\n# Documents\n<documents>' -}}
+{%- for document in documents -%}
+{{- '\n' -}}{{- document | tojson -}}
+{%- endfor -%}
+{{- '\n</documents>' -}}
+{%- endif -%}
+<|system_end|>
+{%- endif -%}
+{%- for message in ns.messages -%}
+{%- if message['role'] == 'user' -%}
+<|user_start|>{{ message['content'] }}<|user_end|>
+{%- elif message['role'] == 'assistant' -%}
+<|assistant_start|>
+{%- if message['content'] is string -%}
+{%- generation -%}{{ message['content'] }}{%- endgeneration -%}
+{%- elif message['content'] -%}
+{%- for part in message['content'] -%}
+{%- if part['type'] == 'text' -%}
+{%- generation -%}{{ part['text'] }}{%- endgeneration -%}
+{%- else -%}
+{{ raise_exception('Unsupported assistant part type: ' ~ part['type']) -}}
+{%- endif -%}
+{%- endfor -%}
+{%- endif -%}
+{%- for tool_call in message.get('tool_calls', []) -%}
+{%- set call = tool_call.function if tool_call.function is defined else tool_call -%}
+{%- generation -%}<|tool_call_start|>{{ call | tojson }}<|tool_call_end|>{%- endgeneration -%}
+{%- endfor -%}
+{%- generation -%}<|assistant_end|>{%- endgeneration -%}
+{%- elif message['role'] == 'tool' -%}
+<|tool_result_start|>{% if message['content'] is string %}{{ message['content'] }}{% else %}{{ message['content'] | tojson }}{% endif %}<|tool_result_end|>
+{%- else -%}
+{{ raise_exception('Unknown role: ' ~ message['role']) -}}
+{%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}
+<|assistant_start|>
+{%- endif -%}

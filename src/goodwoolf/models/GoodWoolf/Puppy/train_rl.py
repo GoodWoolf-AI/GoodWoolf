@@ -9,6 +9,7 @@ from contextlib import nullcontext
 import torch
 
 from goodwoolf.utils import training
+from goodwoolf.utils.converse import generation_budget
 from goodwoolf.utils.data import RLDataLoader, load_data
 from goodwoolf.utils.models import load_config, load_model, model_name_from_path
 from goodwoolf.utils.system import model_path
@@ -171,6 +172,7 @@ class Trainer:
     def sample_rollout(self, update):
         tc = self.train_config
         prompt_ids, answer = self.train_loader.next_batch()
+        new_tokens = generation_budget(self.model, len(prompt_ids), tc.max_new_tokens)
         example_idx = self.example_idx
         self.example_idx += 1
         self.model.eval()
@@ -184,7 +186,7 @@ class Trainer:
                 self.tokenizer,
                 prompt_ids,
                 num_samples=sample_count,
-                max_new_tokens=tc.max_new_tokens,
+                max_new_tokens=new_tokens,
                 temperature=tc.temperature,
                 top_k=tc.top_k,
                 seed=seed,
@@ -213,12 +215,13 @@ class Trainer:
 
         for example_idx in range(tc.eval_examples):
             tokens, answer = self.val_loader.next_batch()
+            new_tokens = generation_budget(self.model, len(tokens), tc.max_new_tokens)
             seed = (update * 1000003 + example_idx) & 0x7FFFFFFF
             sequences, _ = self.model.generate(
                 self.tokenizer,
                 tokens,
                 num_samples=k_max,
-                max_new_tokens=tc.max_new_tokens,
+                max_new_tokens=new_tokens,
                 temperature=tc.temperature,
                 top_k=tc.top_k,
                 seed=seed,
