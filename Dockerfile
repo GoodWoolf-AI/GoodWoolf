@@ -34,7 +34,7 @@ RUN uv sync --project ./install \
     && rm -rf ./install
 
 # Run as non-root user (OCI / container security best practice)
-RUN useradd --create-home --shell /bin/bash appuser
-USER appuser
+RUN useradd --create-home --shell /bin/bash user
+USER user
 
 CMD ["sleep", "infinity"]
