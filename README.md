@@ -141,8 +141,9 @@ Run `gw model --list` or `gw model --list <vendor>` to list local models. Use
 You can train GoodWoolf on your own private data. To make things easier, a few
 public datasets are also integrated so you can use them right away.
 
-Datasets live in `src/goodwoolf/data/<vendor>/<dataset>/` and are prepared with
-`gw dataset <vendor>/<dataset> --fetch --prepare`. Run `gw dataset --list` to see
+Datasets live in `src/goodwoolf/data/<vendor>/<dataset>/`. Fetch source data with
+`gw dataset fetch <vendor>/<dataset>`, then prepare it with
+`gw dataset prepare <vendor>/<dataset>`. Run `gw dataset list` to see
 the current list. The **Training stage** column marks the stage each dataset is
 intended for: `NTP` (base training with next token prediction), `SFT`
 (supervised fine-tuning), or `RL` (reinforcement learning).
@@ -169,20 +170,24 @@ intended for: `NTP` (base training with next token prediction), `SFT`
 gw vendor --list
 gw model --list
 gw model --list GoodWoolf
-gw dataset --list
+gw dataset list
 ```
 
 ### Prepare training data
 
 ```bash
-gw dataset <vendor>/<dataset> --fetch --prepare
+gw dataset fetch <vendor>/<dataset>
+gw dataset prepare <vendor>/<dataset>
 ```
 
 For example:
 
 ```bash
-gw dataset nvidia/climbmix --fetch --prepare
-gw dataset HuggingFaceTB/smoltalk --fetch --prepare
+gw dataset fetch nvidia/climbmix
+gw dataset prepare nvidia/climbmix
+
+gw dataset fetch HuggingFaceTB/smoltalk
+gw dataset prepare HuggingFaceTB/smoltalk
 ```
 
 ### Fetch or create a model

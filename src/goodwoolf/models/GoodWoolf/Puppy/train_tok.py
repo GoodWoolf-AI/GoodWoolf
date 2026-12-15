@@ -1,6 +1,7 @@
 """Train the Puppy tokenizer and save it with the model weights."""
 
 import argparse
+import random
 from pathlib import Path
 
 import torch
@@ -31,6 +32,7 @@ def main(argv=None):
     parser.add_argument("--max-chars", type=int, default=tok_config.get("max_chars", 2_000_000_000))
     parser.add_argument("--doc-cap", type=int, default=tok_config.get("doc_cap", 10_000))
     parser.add_argument("--vocab-size", type=int, default=tok_config.get("vocab_size", 32768))
+    parser.add_argument("--seed", type=int, default=tok_config.get("seed", 42), help="Seed for shuffling tokenizer training documents")
     parser.add_argument(
         "--save-pretrained",
         action="store_true",
@@ -42,15 +44,25 @@ def main(argv=None):
     dataset = load_data(args.data_name, split=args.split)
 
     def text_iterator():
+        rng = random.Random(args.seed)
+        buffer = []
+        buffer_size = 10_000
         nchars = 0
         for doc in dataset:
-            doc_text = doc[:args.doc_cap] if len(doc) > args.doc_cap else doc
+            doc_text = doc[: args.doc_cap] if len(doc) > args.doc_cap else doc
             nchars += len(doc_text)
-            yield doc_text
+            if len(buffer) < buffer_size:
+                buffer.append(doc_text)
+            else:
+                idx = rng.randrange(buffer_size)
+                yield buffer[idx]
+                buffer[idx] = doc_text
             if nchars > args.max_chars:
-                return
+                break
+        rng.shuffle(buffer)
+        yield from buffer
 
-    print(f"Training tokenizer on {args.data_name}/{args.split}", flush=True)
+    print(f"Training tokenizer on {args.data_name}/{args.split} (seed={args.seed})", flush=True)
     tokenizer = Tokenizer.train_from_iterator(text_iterator(), args.vocab_size)
 
     path = Path(tokenizer_path(model_name))

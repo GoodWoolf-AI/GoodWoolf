@@ -21,7 +21,7 @@ ENV UV_PROJECT_ENVIRONMENT="/usr/local" \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy
 
-WORKDIR /app
+WORKDIR /goodwoolf
 
 # Copy project metadata and source into ./install/
 COPY pyproject.toml uv.lock .python-version README.md ./install/
