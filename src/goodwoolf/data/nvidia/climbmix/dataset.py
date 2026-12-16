@@ -63,7 +63,9 @@ def fetch():
 
 def _texts(raw_paths, encoding):
     """Yield text by decoding the GPT-2 token ids of each tokenized JSONL record."""
-    for path in raw_paths:
+    total = len(raw_paths)
+    for idx, path in enumerate(raw_paths, start=1):
+        print(f"  Detokenizing [{idx}/{total}] {path.name}", file=sys.stderr, flush=True)
         with open(path, "r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
@@ -93,6 +95,7 @@ def prepare():
         count_lines,
         TRAIN_RATIO,
     )
+    print("Writing parquet splits ...", file=sys.stderr, flush=True)
     write_text_splits(data_dir, dict(zip(SPLITS, (train_texts, test_texts))))
 
 

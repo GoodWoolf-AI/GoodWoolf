@@ -12,7 +12,7 @@ PYTHON_VERSION		?= $(shell sed -n '1p' .python-version)
 GOODWOOLF_DATA 		?= $(HOME)/.goodwoolf/data
 GOODWOOLF_MODELS 	?= $(HOME)/.goodwoolf/models
 # Define machine specs and the disk size for swap
-MACHINE_ARGS 		?= --cpus 2 --memory 2096 --disk-size 100 --swap 0 \
+MACHINE_ARGS 		?= --cpus 2 --memory 4096 --disk-size 100 --swap 0 \
 					--volume $(HOME):$(HOME) \
 					--volume $(GOODWOOLF_DATA):$(GOODWOOLF_DATA) \
 					--volume $(GOODWOOLF_MODELS):$(GOODWOOLF_MODELS)
