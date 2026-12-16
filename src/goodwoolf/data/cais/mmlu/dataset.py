@@ -32,7 +32,7 @@ from itertools import islice
 from pathlib import Path
 
 from goodwoolf.utils.converse import record_text, render_mc
-from goodwoolf.utils.data import JsonDataset, prepare_json_splits, split_files
+from goodwoolf.utils.data import JsonDataset, prepare_json_splits
 from goodwoolf.utils.system import dataset_path
 
 DATASET_NAME = "cais/mmlu"
@@ -91,19 +91,46 @@ def prepare():
     prepare_json_splits(dataset_path(DATA_NAME), SOURCES, SPLITS, SOURCE_DIRNAME)
 
 
-def load_data(split=None):
-    """Return a JsonDataset for the prepared split(s).
+def _resolve_requested_split(split):
+    if split is None:
+        return None
+    if split not in ("train", "val", "test"):
+        raise ValueError(f"Unknown split: {split!r} (expected 'train', 'val', 'test', or None)")
+    if len(SPLITS) == 2:
+        mapping = {"train": SPLITS[0], "val": SPLITS[1]}
+    elif len(SPLITS) == 3:
+        mapping = {"train": SPLITS[0], "val": SPLITS[1], "test": SPLITS[2]}
+    elif len(SPLITS) == 1:
+        mapping = {"train": SPLITS[0]}
+    else:
+        raise ValueError(f"No split mapping defined for {len(SPLITS)} splits: {SPLITS}")
+    if split not in mapping:
+        raise ValueError(f"Requested split {split!r} is not available for this dataset (splits: {', '.join(SPLITS)})")
+    return mapping[split]
 
-    If ``split`` is given, load only ``<split>.parquet``; otherwise load every
-    split in ``SPLITS`` order and combine them.
-    """
-    return JsonDataset(split_files(dataset_path(DATA_NAME), SPLITS, split), _conversation)
+
+def _split_paths(names):
+    data_dir = dataset_path(DATA_NAME)
+    paths = []
+    for name in names:
+        path = Path(data_dir) / f"{name}.parquet"
+        if not path.exists():
+            raise FileNotFoundError(f"Dataset split not found at {path}; run with --prepare first")
+        paths.append(path)
+    return paths
+
+
+def load_data(split=None):
+    resolved = _resolve_requested_split(split)
+    names = SPLITS if resolved is None else (resolved,)
+    return JsonDataset(_split_paths(names), _conversation)
 
 
 def metadata(split=None):
     """Print statistics for one split, or for every split when ``split`` is None."""
-    for name in SPLITS if split is None else (split,):
-        dataset = load_data(name)
+    resolved = _resolve_requested_split(split)
+    for name in SPLITS if resolved is None else (resolved,):
+        dataset = JsonDataset(_split_paths((name,)), _conversation)
         count = 0
         total_chars = 0
         subjects = set()
@@ -123,8 +150,9 @@ def metadata(split=None):
 
 def sample(start=0, count=1, split=None):
     """Print COUNT samples starting at START, for one split or for every split."""
-    for name in SPLITS if split is None else (split,):
-        records = islice(load_data(name), start, start + count)
+    resolved = _resolve_requested_split(split)
+    for name in SPLITS if resolved is None else (resolved,):
+        records = islice(JsonDataset(_split_paths((name,)), _conversation), start, start + count)
         print(f"Sample ({name}):")
         for record in records:
             print(json.dumps(record, ensure_ascii=False, indent=2))
@@ -140,9 +168,9 @@ def main(argv=None, prog=None):
     metadata_parser = actions.add_parser("metadata", help="Print dataset statistics and splits.")
     metadata_parser.add_argument(
         "--split",
-        choices=SPLITS,
+        choices=("train", "val", "test"),
         default=None,
-        help=f"Split to inspect: {', '.join(SPLITS)} (default: all).",
+        help="Split to inspect: train, val, test (default: all).",
     )
 
     sample_parser = actions.add_parser("sample", help="Print COUNT samples starting at START.")
@@ -150,9 +178,9 @@ def main(argv=None, prog=None):
     sample_parser.add_argument("count", nargs="?", type=int, default=1)
     sample_parser.add_argument(
         "--split",
-        choices=SPLITS,
+        choices=("train", "val", "test"),
         default=None,
-        help=f"Split to inspect: {', '.join(SPLITS)} (default: all).",
+        help="Split to inspect: train, val, test (default: all).",
     )
 
     args = parser.parse_args(argv)

@@ -27,34 +27,7 @@ def load_data(data_name, split=None):
     return module.load_data(split)
 
 
-def split_files(data_dir, splits, split=None):
-    """Return the prepared ``.parquet`` files for one split, or for every split.
 
-    ``val`` maps to ``validation`` when available, otherwise to ``test``.
-    """
-    data_dir = Path(data_dir)
-    if split is None:
-        names = splits
-    else:
-        name = split
-        if split == "val":
-            if "validation" in splits:
-                name = "validation"
-            elif "test" in splits:
-                name = "test"
-        if name not in splits:
-            raise ValueError(f"Unknown split: {split!r} (available: {', '.join(splits)})")
-        names = (name,)
-
-    paths = []
-    for name in names:
-        path = data_dir / f"{name}.parquet"
-        if not path.exists():
-            raise FileNotFoundError(
-                f"Dataset split not found at {path}; run with --prepare first"
-            )
-        paths.append(path)
-    return paths
 
 
 def write_text_splits(data_dir, splits, column="text"):

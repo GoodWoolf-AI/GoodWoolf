@@ -23,7 +23,6 @@ from goodwoolf.utils.data import (
     TextDataset,
     count_parquet_rows,
     read_parquet_texts,
-    split_files,
     split_source_texts,
     text_metadata,
     write_text_splits,
@@ -79,19 +78,65 @@ def prepare():
     write_text_splits(data_dir, dict(zip(SPLITS, (train_texts, test_texts))))
 
 
+def _resolve_requested_split(split):
+    if split is None:
+        return None
+    if split not in ("train", "val", "test"):
+        raise ValueError(f"Unknown split: {split!r} (expected 'train', 'val', 'test', or None)")
+    if len(SPLITS) == 2:
+        mapping = {"train": SPLITS[0], "val": SPLITS[1]}
+    elif len(SPLITS) == 3:
+        mapping = {"train": SPLITS[0], "val": SPLITS[1], "test": SPLITS[2]}
+    elif len(SPLITS) == 1:
+        mapping = {"train": SPLITS[0]}
+    else:
+        raise ValueError(f"No split mapping defined for {len(SPLITS)} splits: {SPLITS}")
+    if split not in mapping:
+        raise ValueError(f"Requested split {split!r} is not available for this dataset (splits: {', '.join(SPLITS)})")
+    return mapping[split]
+
+
 def load_data(split=None):
-    return TextDataset(files=split_files(dataset_path(DATA_NAME), SPLITS, split))
+    resolved = _resolve_requested_split(split)
+    data_dir = dataset_path(DATA_NAME)
+    if resolved is None:
+        names = SPLITS
+    else:
+        names = (resolved,)
+    paths = []
+    for name in names:
+        path = Path(data_dir) / f"{name}.parquet"
+        if not path.exists():
+            raise FileNotFoundError(f"Dataset split not found at {path}; run with --prepare first")
+        paths.append(path)
+    return TextDataset(files=paths)
 
 
 def metadata(split=None):
-    text_metadata(split_files(dataset_path(DATA_NAME), SPLITS, split))
+    resolved = _resolve_requested_split(split)
+    data_dir = dataset_path(DATA_NAME)
+    if resolved is None:
+        names = SPLITS
+    else:
+        names = (resolved,)
+    paths = []
+    for name in names:
+        path = Path(data_dir) / f"{name}.parquet"
+        if not path.exists():
+            raise FileNotFoundError(f"Dataset split not found at {path}; run with --prepare first")
+        paths.append(path)
+    text_metadata(paths)
     print("Format: parquet text column (tokenized at training time)")
 
 
 def sample(start=0, count=1, split=None):
-    for name in SPLITS if split is None else (split,):
-        files = split_files(dataset_path(DATA_NAME), SPLITS, name)
-
+    resolved = _resolve_requested_split(split)
+    data_dir = dataset_path(DATA_NAME)
+    names = SPLITS if resolved is None else (resolved,)
+    for name in names:
+        files = [Path(data_dir) / f"{name}.parquet"]
+        if not files[0].exists():
+            raise FileNotFoundError(f"Dataset split not found at {files[0]}; run with --prepare first")
         print(f"Sample ({name}):")
         for line in islice(TextDataset(files=files), start, start + count):
             print(line)
@@ -108,9 +153,9 @@ def main(argv=None, prog=None):
     metadata_parser = actions.add_parser("metadata", help="Print dataset statistics and splits.")
     metadata_parser.add_argument(
         "--split",
-        choices=SPLITS,
+        choices=("train", "val", "test"),
         default=None,
-        help=f"Split to inspect: {', '.join(SPLITS)} (default: all).",
+        help="Split to inspect: train, val, test (default: all).",
     )
 
     sample_parser = actions.add_parser("sample", help="Print COUNT samples starting at START.")
@@ -118,9 +163,9 @@ def main(argv=None, prog=None):
     sample_parser.add_argument("count", nargs="?", type=int, default=1)
     sample_parser.add_argument(
         "--split",
-        choices=SPLITS,
+        choices=("train", "val", "test"),
         default=None,
-        help=f"Split to inspect: {', '.join(SPLITS)} (default: all).",
+        help="Split to inspect: train, val, test (default: all).",
     )
 
     args = parser.parse_args(argv)
