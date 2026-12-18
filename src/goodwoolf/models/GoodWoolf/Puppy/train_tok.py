@@ -1,13 +1,12 @@
 """Train the Puppy tokenizer and save it with the model weights."""
 
 import argparse
-import random
 from pathlib import Path
 
 import torch
 import yaml
 
-from goodwoolf.utils.data import load_data
+from goodwoolf.utils.data import ShuffledDataset, load_data
 from goodwoolf.utils.models import config_path, model_name_from_path
 from goodwoolf.utils.system import import_file, tokenizer_path
 
@@ -44,23 +43,14 @@ def main(argv=None):
     dataset = load_data(args.data_name, split=args.split)
 
     def text_iterator():
-        rng = random.Random(args.seed)
-        buffer = []
-        buffer_size = 10_000
+        shuffled = ShuffledDataset(dataset, buffer_size=10_000, seed=args.seed)
         nchars = 0
-        for doc in dataset:
+        for doc in shuffled:
             doc_text = doc[: args.doc_cap] if len(doc) > args.doc_cap else doc
             nchars += len(doc_text)
-            if len(buffer) < buffer_size:
-                buffer.append(doc_text)
-            else:
-                idx = rng.randrange(buffer_size)
-                yield buffer[idx]
-                buffer[idx] = doc_text
+            yield doc_text
             if nchars > args.max_chars:
                 break
-        rng.shuffle(buffer)
-        yield from buffer
 
     print(f"Training tokenizer on {args.data_name}/{args.split} (seed={args.seed})", flush=True)
     tokenizer = Tokenizer.train_from_iterator(text_iterator(), args.vocab_size)

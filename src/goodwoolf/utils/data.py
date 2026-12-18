@@ -5,6 +5,7 @@ column; SFT and RL datasets store source rows and build conversations at load
 time. Tokenization happens at training time.
 """
 
+import random
 import sys
 from itertools import islice
 from pathlib import Path
@@ -238,6 +239,38 @@ class JsonDataset:
 
     def __len__(self):
         return count_parquet_rows(self.files)
+
+
+class ShuffledDataset:
+    """Shuffle an iterable dataset with a fixed-size buffer."""
+
+    def __init__(self, dataset, buffer_size=1000, seed=0):
+        if buffer_size <= 0:
+            raise ValueError("buffer_size must be positive")
+        self.dataset = dataset
+        self.buffer_size = buffer_size
+        self.seed = seed
+
+    def __iter__(self):
+        rng = random.Random(self.seed)
+        iterator = iter(self.dataset)
+        buffer = []
+        try:
+            for _ in range(self.buffer_size):
+                buffer.append(next(iterator))
+        except StopIteration:
+            pass
+
+        while buffer:
+            index = rng.randrange(len(buffer))
+            yield buffer[index]
+            try:
+                buffer[index] = next(iterator)
+            except StopIteration:
+                buffer.pop(index)
+
+    def __len__(self):
+        return len(self.dataset)
 
 
 class NTPDataLoader:
