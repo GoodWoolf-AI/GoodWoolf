@@ -109,7 +109,7 @@ machine-remove:
 	podman machine rm -f $(MACHINE)
 
 # Image management
-.PHONY: image-list image-create image-remove
+.PHONY: image-list image-create image-create-dev image-remove
 image-list:
 	podman --connection $(MACHINE) images
 image-create:
@@ -117,13 +117,18 @@ image-create:
 	--build-arg PYTHON_VERSION=$(PYTHON_VERSION) \
 	--tag $(IMAGE) \
 	--file Dockerfile .
+image-create-dev:
+	podman --connection $(MACHINE) build \
+	--build-arg PYTHON_VERSION=$(PYTHON_VERSION) \
+	--tag $(IMAGE) \
+	--file Dockerfile.dev .
 image-remove:
 	podman --connection $(MACHINE) rmi -f $(IMAGE)
 image-prune:
 	podman --connection goodwoolf-machine image prune -f
 
 # Container management
-.PHONY: container-list container-create container-start container-stop container-shell container-remove
+.PHONY: container-list container-create container-create-dev container-start container-stop container-shell container-remove
 container-list:
 	podman --connection $(MACHINE) ps -a
 container-create:
@@ -133,6 +138,21 @@ container-create:
 	--env GOODWOOLF_DATA=/goodwoolf/data \
 	--env GOODWOOLF_MODELS=/goodwoolf/models \
 	--volume $(HOME):$(HOME) \
+	--volume $(GOODWOOLF_DATA):/goodwoolf/data \
+	--volume $(GOODWOOLF_MODELS):/goodwoolf/models \
+	--workdir /goodwoolf --tty --interactive \
+	$(IMAGE)
+	$(MAKE) container-start
+container-create-dev:
+	mkdir -p $(GOODWOOLF_DATA) $(GOODWOOLF_MODELS)
+	podman --connection $(MACHINE) create \
+	--userns=keep-id --name goodwoolf \
+	--env GOODWOOLF_DATA=/goodwoolf/data \
+	--env GOODWOOLF_MODELS=/goodwoolf/models \
+	--volume $(PWD)/src:/goodwoolf/src \
+	--volume $(PWD)/uv.lock:/goodwoolf/uv.lock \
+	--volume $(PWD)/pyproject.toml:/goodwoolf/pyproject.toml \
+	--volume $(PWD)/.python-version:/goodwoolf/.python-version \
 	--volume $(GOODWOOLF_DATA):/goodwoolf/data \
 	--volume $(GOODWOOLF_MODELS):/goodwoolf/models \
 	--workdir /goodwoolf --tty --interactive \

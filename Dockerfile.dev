@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1
+ARG PYTHON_VERSION
+FROM python:${PYTHON_VERSION}-slim
+
+# Standard OCI Image Annotations (https://opencontainers.org)
+LABEL org.opencontainers.image.title="goodwoolf-dev" \
+      org.opencontainers.image.description="GoodWoolf Core development image" \
+      org.opencontainers.image.source="https://github.com/GoodWoolf-AI/GoodWoolf.core" \
+      org.opencontainers.image.licenses="MIT"
+
+# Install system packages
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends procps \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy the uv binary
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
+# Configure uv to install into project and activate
+ENV UV_PROJECT_ENVIRONMENT="/goodwoolf/.venv" \
+    UV_LINK_MODE=copy \
+    VIRTUAL_ENV="/goodwoolf/.venv" \
+    PATH="/goodwoolf/.venv/bin:$PATH"
+
+WORKDIR /goodwoolf
+
+# Copy project metadata and source
+COPY pyproject.toml uv.lock .python-version README.md ./
+COPY src/ ./src/
+
+# Install dependencies and editable project + `cpu` extra into .venv
+RUN uv sync --frozen --no-cache --no-install-project --extra cpu \
+    && uv pip install --python /goodwoolf/.venv --no-cache --no-deps -e .
+
+# Run as non-root user (OCI / container security best practice)
+RUN useradd --create-home --shell /bin/bash user
+USER user
+
+CMD ["sleep", "infinity"]
