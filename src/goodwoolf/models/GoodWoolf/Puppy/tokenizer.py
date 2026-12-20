@@ -368,12 +368,12 @@ class _Tokenizer:
 class Tokenizer:
     def __init__(self, model_name):
         try:
-            print("Trying pre-trained TOK")
             config_dir = config_path(model_name)
             self.tokenizer = AutoTokenizer.from_pretrained(config_dir, local_files_only=True)
+            print(f"Loaded json tokenizer form config")
         except Exception:
-            print("Fallback to bin-trained TOK")
             self.tokenizer = _Tokenizer.from_directory(model_name)
+            print(f"Loaded binary tokenizer form model")
 
     def __getattr__(self, name):
         if name == "tokenizer":
