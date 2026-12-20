@@ -10,7 +10,7 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 
-from goodwoolf.utils.models import load_model
+from goodwoolf.utils.models import load_model, config_path
 from goodwoolf.utils.system import tokenizer_path
 
 def resolve_device(train_config):
@@ -230,21 +230,40 @@ def build_token_bytes(tokenizer, vocab_size):
     return torch.tensor(values, dtype=torch.int32)
 
 
-def save_token_bytes(model_name, token_bytes):
-    path = Path(tokenizer_path(model_name))
-    path.mkdir(parents=True, exist_ok=True)
-    target = path / "token_bytes.pt"
-    torch.save(token_bytes.to(dtype=torch.int32).cpu(), target)
-    print(f"Saved token bytes to {target}", file=sys.stderr)
-    return target
+def save_token_bytes(model_name, token_bytes, as_json=True, as_binary=True):
+    import json as _json
+
+    values = token_bytes.to(dtype=torch.int32).cpu().tolist()
+    if as_json:
+        path = Path(config_path(model_name))
+        path.mkdir(parents=True, exist_ok=True)
+        target = path / "token_bytes.json"
+        target.write_text(_json.dumps(values, indent=2) + "\n", encoding="utf-8")
+        print(f"Saved token bytes to {target}", file=sys.stderr)
+    if as_binary:
+        path = Path(tokenizer_path(model_name))
+        path.mkdir(parents=True, exist_ok=True)
+        target = path / "token_bytes.pt"
+        torch.save(torch.tensor(values, dtype=torch.int32), target)
+        print(f"Saved token bytes to {target}", file=sys.stderr)
 
 
 def load_token_bytes(model_name, device):
+    import json
+
+    json_path = Path(config_path(model_name)) / "token_bytes.json"
+    if json_path.exists():
+        token_bytes = torch.tensor(json.loads(json_path.read_text(encoding="utf-8")), dtype=torch.long)
+        return token_bytes.to(device=device)
+
     path = Path(tokenizer_path(model_name)) / "token_bytes.pt"
-    if not path.exists():
-        raise FileNotFoundError(f"Token byte counts not found at {path}; run with --stage TOK first")
-    token_bytes = torch.load(path, map_location=device)
-    return token_bytes.to(device=device, dtype=torch.long)
+    if path.exists():
+        token_bytes = torch.load(path, map_location=device)
+        return token_bytes.to(device=device, dtype=torch.long)
+
+    raise FileNotFoundError(
+        f"Token byte counts not found at {json_path} or {path}; run with --stage TOK first"
+    )
 
 
 def token_losses(model, inputs, targets, ctx=None):

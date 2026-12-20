@@ -11,6 +11,7 @@ from goodwoolf.utils.models import config_path, model_name_from_path
 from goodwoolf.utils.system import import_file, tokenizer_path
 
 
+
 def main(argv=None):
     model_name = model_name_from_path(__file__)
     tokenizer_module = import_file(
@@ -57,27 +58,15 @@ def main(argv=None):
 
     path = Path(tokenizer_path(model_name))
     path.mkdir(parents=True, exist_ok=True)
-    for name in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja"):
+    for name in ("tokenizer.json", "tokenizer_config.json", "chat_template.jinja", "token_bytes.json"):
         stale = path / name
         if stale.exists():
             stale.unlink()
-    tokenizer.save(path)
+    tokenizer.save_binary(model_name)
     print(f"Saved tokenizer to {path / 'tokenizer.pkl'}", flush=True)
-    if args.save_pretrained:
-        tokenizer.save_pretrained(path)
-        print(f"Saved HF tokenizer to {path}", flush=True)
 
-    special_ids = set(tokenizer.encode_special(token) for token in tokenizer.get_special_tokens())
-    token_bytes = []
-    for token_id in range(tokenizer.get_vocab_size()):
-        if token_id in special_ids:
-            token_bytes.append(0)
-        else:
-            token_bytes.append(len(tokenizer.decode_single_token_bytes(token_id)))
-    torch.save(torch.tensor(token_bytes, dtype=torch.int32), path / "token_bytes.pt")
-    print(f"Saved token bytes to {path / 'token_bytes.pt'}", flush=True)
-
-    yaml_path = config_path(model_name) / "model.yaml"
+    config_dir = config_path(model_name)
+    yaml_path = config_dir / "model.yaml"
     with open(yaml_path) as f:
         config = yaml.safe_load(f)
     config["vocab_size"] = tokenizer.get_vocab_size()
@@ -88,6 +77,9 @@ def main(argv=None):
         yaml.safe_dump(config, f, default_flow_style=False, sort_keys=False)
     print(f"Updated {yaml_path}", flush=True)
 
+    if args.save_pretrained:
+        tokenizer.save_json(model_name)
+        print(f"Saved HF tokenizer to {config_dir}", flush=True)
 
 if __name__ == "__main__":
     main()

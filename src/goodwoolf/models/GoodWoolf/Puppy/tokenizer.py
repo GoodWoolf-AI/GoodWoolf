@@ -8,7 +8,10 @@ import shutil
 from functools import lru_cache
 from pathlib import Path
 
+from transformers import AutoTokenizer
 from goodwoolf.utils.system import tokenizer_path
+from goodwoolf.utils.models import config_path
+
 
 SPECIAL_TOKENS = [
     "<|bos|>",
@@ -167,8 +170,9 @@ class _Tokenizer:
         return cls.from_encoding(enc)
 
     @classmethod
-    def from_directory(cls, tokenizer_dir):
-        with open(os.path.join(tokenizer_dir, "tokenizer.pkl"), "rb") as f:
+    def from_directory(cls, model_name):
+        path = Path(tokenizer_path(model_name)) / "tokenizer.pkl"
+        with open(path, "rb") as f:
             enc = pickle.load(f)
         return cls.from_encoding(enc)
 
@@ -278,19 +282,23 @@ class _Tokenizer:
     def decode_single_token_bytes(self, token_id):
         return self.enc.decode_single_token_bytes(token_id)
 
-    def save(self, tokenizer_dir):
-        os.makedirs(tokenizer_dir, exist_ok=True)
-        with open(os.path.join(tokenizer_dir, "tokenizer.pkl"), "wb") as f:
-            pickle.dump(self.enc, f)
+    def save_binary(self, model_name):
+        from goodwoolf.utils.training import build_token_bytes, save_token_bytes
 
-    def save_pretrained(self, save_directory):
+        tokenizer_dir = Path(tokenizer_path(model_name))
+        tokenizer_dir.mkdir(parents=True, exist_ok=True)
+        with open(tokenizer_dir / "tokenizer.pkl", "wb") as f:
+            pickle.dump(self.enc, f)
+        save_token_bytes(model_name, build_token_bytes(self, self.get_vocab_size()), as_json=False, as_binary=True)
+
+    def save_json(self, model_name):
         from tokenizers import Regex, Tokenizer as HFTokenizer
         from tokenizers.decoders import ByteLevel as ByteLevelDecoder
         from tokenizers.models import BPE
         from tokenizers.pre_tokenizers import ByteLevel, Sequence, Split
         from tokenizers.processors import ByteLevel as ByteLevelProcessor
 
-        save_directory = Path(save_directory)
+        save_directory = Path(config_path(model_name))
         save_directory.mkdir(parents=True, exist_ok=True)
 
         mergeable_ranks = self.enc._mergeable_ranks
@@ -325,7 +333,7 @@ class _Tokenizer:
             added.append({"id": len(vocab) + i, "content": name, "single_word": False, "lstrip": False, "rstrip": False, "normalized": False, "special": True})
         model = json.loads(hf_tokenizer.to_str())
         model["added_tokens"] = added
-        (save_directory / "tokenizer.json").write_text(json.dumps(model, ensure_ascii=False), encoding="utf-8")
+        (save_directory / "tokenizer.json").write_text(json.dumps(model, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
         template = _load_chat_template()
         config = {
@@ -352,16 +360,20 @@ class _Tokenizer:
         (save_directory / "tokenizer_config.json").write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         (save_directory / "chat_template.jinja").write_text(template, encoding="utf-8")
 
+        from goodwoolf.utils.training import build_token_bytes, save_token_bytes
+        token_bytes = build_token_bytes(self, self.get_vocab_size())
+        save_token_bytes(model_name, token_bytes, as_json=True, as_binary=False)
+
 
 class Tokenizer:
     def __init__(self, model_name):
-        path = Path(tokenizer_path(model_name))
         try:
-            from transformers import AutoTokenizer
-
-            self.tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
+            print("Trying pre-trained TOK")
+            config_dir = config_path(model_name)
+            self.tokenizer = AutoTokenizer.from_pretrained(config_dir, local_files_only=True)
         except Exception:
-            self.tokenizer = _Tokenizer.from_directory(str(path))
+            print("Fallback to bin-trained TOK")
+            self.tokenizer = _Tokenizer.from_directory(model_name)
 
     def __getattr__(self, name):
         if name == "tokenizer":
@@ -382,8 +394,8 @@ class Tokenizer:
         return tokenizer
 
     @classmethod
-    def from_directory(cls, tokenizer_dir):
-        backend = _Tokenizer.from_directory(tokenizer_dir)
+    def from_directory(cls, model_name):
+        backend = _Tokenizer.from_directory(model_name)
         tokenizer = cls.__new__(cls)
         tokenizer.tokenizer = backend
         return tokenizer
@@ -395,16 +407,16 @@ class Tokenizer:
         tokenizer.tokenizer = backend
         return tokenizer
 
-    def save(self, tokenizer_dir):
+    def save_binary(self, model_name):
         backend = getattr(self, "tokenizer", None)
         if isinstance(backend, _Tokenizer):
-            backend.save(tokenizer_dir)
+            backend.save_binary(model_name)
             return
-        raise ValueError("Tokenizer backend does not support save()")
+        raise ValueError("Tokenizer backend does not support save_binary()")
 
-    def save_pretrained(self, save_directory):
+    def save_json(self, model_name):
         backend = getattr(self, "tokenizer", None)
         if isinstance(backend, _Tokenizer):
-            backend.save_pretrained(save_directory)
+            backend.save_json(model_name)
             return
-        raise ValueError("Tokenizer backend does not support save_pretrained()")
+        raise ValueError("Tokenizer backend does not support save_json()")
