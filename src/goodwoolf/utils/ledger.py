@@ -40,6 +40,7 @@ LEDGER_OPERATORS = [
     OP_AGG,
 ]
 
+LEDGER_REPO_ID = "GoodWoolf/Training-Ledger"
 LEDGER_FILE_NAME = "training.ledger.json"
 INDEX_FILE_NAME = "model.safetensors.index.json"
 
@@ -91,7 +92,7 @@ def find_entry(entries, id=None, ops=None):
     return None
 
 
-def create_entry(model_name: str, operator: str):
+def create_entry(model_name: str, operator: str, model_url=None):
     """Add an entry to the training ledger."""
     if operator not in LEDGER_OPERATORS:
         raise ValueError(f"Invalid ledger operator {operator}.")
@@ -115,7 +116,7 @@ def create_entry(model_name: str, operator: str):
     entry = LEDGER_ENTRY.copy()
     entry["id"] = model_hash
     entry["provider"] = user_name
-    entry["url"] = "<your_model_url>"
+    entry["url"] = model_url or "<your_model_url>"
     entry["weights"] = model_files
     entry["operator"] = operator
 
@@ -192,6 +193,8 @@ def check_entry(model_name):
         elif entry == model_hash:
             raise Exception(f"Input id {id} references the entry itself in {ledger_file}.")
 
+    print("OK")
+
 
 def pull_model(model_name, model_id=None):
     """Pull model files defined by the model id."""
@@ -235,3 +238,59 @@ def model_checkout(model_name, model_id):
     print("Checkout path:", target_dir)
     rm_dir(target_dir)
     copy_dir(source_dir, target_dir)
+
+
+def push_model(model_name, stage):
+    """Upload active model head weights to a public HF checkpoint repo and record in ledger."""
+    from huggingface_hub import HfApi
+
+    local_dir = Path(model_path(model_name))
+    model_files = list_model_files(local_dir)
+    if not model_files:
+        raise FileNotFoundError(f"No model weights found in {local_dir}")
+
+    api = HfApi()
+    user = api.whoami()["name"]
+    repo_id = f"{user}/goodwoolf-checkpoint"
+    path_in_repo = model_name
+
+    api.create_repo(repo_id=repo_id, repo_type="model", private=False, exist_ok=True)
+    commit_info = api.upload_folder(
+        repo_id=repo_id,
+        repo_type="model",
+        folder_path=str(local_dir),
+        path_in_repo=path_in_repo,
+        allow_patterns=model_files,
+        commit_message=f"Upload {model_name} weights",
+    )
+
+    model_url = f"https://huggingface.co/{repo_id}/tree/{commit_info.oid}/{path_in_repo}"
+
+    ledger_base = os.environ.get("GOODWOOLF_LEDGER")
+    if not ledger_base:
+        raise ValueError("Environment variable GOODWOOLF_LEDGER must be set")
+    ledger_file = Path(ledger_base) / model_name / LEDGER_FILE_NAME
+
+    model_hash = hash_files([f"{local_dir}/{f}" for f in model_files])
+    entries = []
+    if ledger_file.exists():
+        with open(ledger_file, "r") as f:
+            entries = json.load(f)
+    if find_entry(entries, id=model_hash) is None:
+        create_entry(model_name, stage, model_url)
+
+    pr = api.create_pull_request(
+        repo_id=LEDGER_REPO_ID,
+        repo_type="dataset",
+        title=f"Model ledger update: {model_name}",
+        description=f"Add {stage} ledger entry for {model_name}.",
+    )
+    api.upload_file(
+        path_or_fileobj=str(ledger_file),
+        path_in_repo=f"{model_name}/{LEDGER_FILE_NAME}",
+        repo_id=LEDGER_REPO_ID,
+        repo_type="dataset",
+        revision=f"refs/pr/{pr.num}",
+        commit_message="Training checkpoint",
+    )
+    print(pr.url)

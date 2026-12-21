@@ -99,6 +99,13 @@ def _pull(args):
 
 
 # ============================================================
+# PUSH
+# ============================================================
+def _push(args):
+    gw_ledger.push_model(args.model_name, args.stage.upper())
+
+
+# ============================================================
 # CHECKOUT
 # ============================================================
 def _checkout(args):
@@ -316,6 +323,18 @@ def build_parser():
     pull.add_argument("model_name", help="Model name in format <vendor>/<model>.")
     pull.add_argument("--model-id", help="The model ledger entry id.")
     pull.set_defaults(func=_pull)
+
+    # PUSH
+    push = commands.add_parser("push", help="Push the model and create training ledger PR.")
+    push.add_argument("model_name", help="Model name in format <vendor>/<model>.")
+    push.add_argument(
+        "--stage",
+        required=True,
+        type=str.upper,
+        choices=gw_ledger.LEDGER_OPERATORS,
+        help="Stage-code operator: RND, NTP, SFT, RL, or AGG.",
+    )
+    push.set_defaults(func=_push)
 
     # CHECKOUT
     checkout = commands.add_parser("checkout", help="Check out a model checkpoint as the active model.")

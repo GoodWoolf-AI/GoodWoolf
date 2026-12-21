@@ -11,11 +11,13 @@ PYTHON_VERSION		?= $(shell sed -n '1p' .python-version)
 # Define data and models location
 GOODWOOLF_DATA 		?= $(HOME)/.goodwoolf/data
 GOODWOOLF_MODELS 	?= $(HOME)/.goodwoolf/models
+GOODWOOLF_LEDGER 	?= $(HOME)/.goodwoolf/ledger
 # Define machine specs and the disk size for swap
 MACHINE_ARGS 		?= --cpus 2 --memory 4096 --disk-size 100 --swap 0 \
 					--volume $(HOME):$(HOME) \
 					--volume $(GOODWOOLF_DATA):$(GOODWOOLF_DATA) \
-					--volume $(GOODWOOLF_MODELS):$(GOODWOOLF_MODELS)
+					--volume $(GOODWOOLF_MODELS):$(GOODWOOLF_MODELS) \
+					--volume $(GOODWOOLF_LEDGER):$(GOODWOOLF_LEDGER)
 # Machine swap must be smaller than its disk size
 MACHINE_SWAP 		?= 80
 
@@ -137,9 +139,11 @@ container-create:
 	--userns=keep-id --name goodwoolf \
 	--env GOODWOOLF_DATA=/goodwoolf/data \
 	--env GOODWOOLF_MODELS=/goodwoolf/models \
+	--env GOODWOOLF_LEDGER=/goodwoolf/ledger \
 	--volume $(HOME):$(HOME) \
 	--volume $(GOODWOOLF_DATA):/goodwoolf/data \
 	--volume $(GOODWOOLF_MODELS):/goodwoolf/models \
+	--volume $(GOODWOOLF_LEDGER):/goodwoolf/ledger \
 	--workdir /goodwoolf --tty --interactive \
 	$(IMAGE)
 	$(MAKE) container-start
@@ -149,12 +153,14 @@ container-create-dev:
 	--userns=keep-id --name goodwoolf \
 	--env GOODWOOLF_DATA=/goodwoolf/data \
 	--env GOODWOOLF_MODELS=/goodwoolf/models \
+	--env GOODWOOLF_LEDGER=/goodwoolf/ledger \
 	--volume $(PWD)/src:/goodwoolf/src \
 	--volume $(PWD)/uv.lock:/goodwoolf/uv.lock \
 	--volume $(PWD)/pyproject.toml:/goodwoolf/pyproject.toml \
 	--volume $(PWD)/.python-version:/goodwoolf/.python-version \
 	--volume $(GOODWOOLF_DATA):/goodwoolf/data \
 	--volume $(GOODWOOLF_MODELS):/goodwoolf/models \
+	--volume $(GOODWOOLF_LEDGER):/goodwoolf/ledger \
 	--workdir /goodwoolf --tty --interactive \
 	$(IMAGE)
 	$(MAKE) container-start
