@@ -15,7 +15,6 @@ from goodwoolf.utils.training import (
     load_model_state,
     make_context,
     resolve_device,
-    restore_progress,
     set_lr,
 )
 
@@ -44,7 +43,6 @@ class Trainer:
             raise ValueError(f"Dataset {train_config.data_name} is missing train/val documents")
         self.train_dataset = train_dataset
         self.val_dataset = val_dataset
-        self.total_examples = len(train_dataset) * train_config.num_epochs
 
         self.loader_kwargs = dict(
             tokenizer=tokenizer,
@@ -55,11 +53,8 @@ class Trainer:
             buffer_size=train_config.buffer_size,
             tokenizer_batch_size=train_config.tokenizer_batch_size,
         )
-        self.train_loader = NTPDataLoader(
-            train_dataset,
-            num_epochs=train_config.num_epochs,
-            **self.loader_kwargs,
-        )
+        self.train_loader = NTPDataLoader(train_dataset, **self.loader_kwargs)
+        self.epoch = 0
 
         self.model, checkpoint = load_model_state(
             train_config.model_name,
@@ -67,21 +62,16 @@ class Trainer:
             train_config.checkpoint_path,
         )
         self.best_val_bpb = checkpoint.get("best_val_bpb", checkpoint.get("best_val_loss", float("inf"))) if checkpoint else float("inf")
-        examples_consumed, update_count = restore_progress(
-            checkpoint,
-            train_config.examples_per_update,
-            self.total_examples,
-        )
-        self.tracker = training.ExampleUpdateTracker(
-            examples_per_update=train_config.examples_per_update,
-            total_examples=self.total_examples,
-            examples_consumed=examples_consumed,
-            update_count=update_count,
-        )
-        if checkpoint and "loader_state" in checkpoint:
-            self.train_loader.load_state_dict(checkpoint["loader_state"])
-        elif checkpoint:
-            print("Checkpoint has no data stream state; restarting data stream", file=sys.stderr)
+        self.update_count = checkpoint.get("update_count", checkpoint.get("iter_num", 0)) if checkpoint else 0
+        self.examples_consumed = checkpoint.get("examples_consumed", 0) if checkpoint else 0
+        self.token_count = checkpoint.get("token_count", 0) if checkpoint else 0
+        if checkpoint:
+            self.epoch = checkpoint.get("epoch", 0)
+            if "loader_state" in checkpoint:
+                self.train_loader.load_state_dict(checkpoint["loader_state"])
+            else:
+                self.train_loader = NTPDataLoader(train_dataset, **self.loader_kwargs)
+                print("Checkpoint has no data stream state; restarting data stream", file=sys.stderr)
 
         self.model.to(self.device)
         if self.device_type == "cuda":
@@ -119,12 +109,24 @@ class Trainer:
         self.model.train()
         return results
 
+    def tokens_exhausted(self):
+        tc = self.train_config
+        return tc.num_tokens is not None and self.token_count >= tc.num_tokens
+
+    def progress(self):
+        tc = self.train_config
+        if tc.num_tokens is not None:
+            return min(self.token_count / tc.num_tokens, 1.0)
+        return min(self.epoch / tc.num_epochs, 1.0)
+
     def save_checkpoint(self, last_update=False):
         checkpoint = {
             "model": self.model.state_dict(),
             "optimizer": self.optimizer.state_dict(),
-            "update_count": self.tracker.update_count,
-            "examples_consumed": self.tracker.examples_consumed,
+            "update_count": self.update_count,
+            "examples_consumed": self.examples_consumed,
+            "token_count": self.token_count,
+            "epoch": self.epoch,
             "best_val_bpb": self.best_val_bpb,
             "last_update": last_update,
             "loader_state": self.train_loader.state_dict(),
@@ -139,13 +141,13 @@ class Trainer:
         tc = self.train_config
         t0 = time.time()
         self.model.train()
-        while not self.tracker.done:
-            group_size = self.tracker.group_size()
-            progress = min((self.tracker.examples_consumed + group_size) / self.total_examples, 1.0)
+        while self.epoch < tc.num_epochs and not self.tokens_exhausted():
+            self.train_loader = NTPDataLoader(self.train_dataset, **self.loader_kwargs)
+            progress = self.progress()
             lr = get_lr(progress, tc) if tc.decay_lr else tc.learning_rate
             set_lr(self.optimizer, lr)
 
-            update = self.tracker.update_count
+            update = self.update_count
             if tc.eval_interval > 0 and update % tc.eval_interval == 0:
                 metrics = self.evaluate()
                 print(
@@ -159,18 +161,25 @@ class Trainer:
             pending_examples = 0
             micro_batches = 0
             loss_value = None
-            while pending_examples < group_size:
-                batch = self.train_loader.next_update_batch(max_examples=group_size - pending_examples)
+            while pending_examples < tc.logical_batch_size:
+                batch = self.train_loader.next_update_batch(max_examples=tc.logical_batch_size - pending_examples)
                 if batch is None:
+                    if micro_batches == 0:
+                        break
                     raise RuntimeError("NTP data stream ended before the update boundary")
                 inputs, targets, docs_used, _ = batch
                 losses = training.token_losses(self.model, inputs, targets, self.ctx)
                 loss = training.masked_mean(losses, targets)
                 self.scaler.scale(loss).backward()
                 pending_examples += docs_used
-                self.tracker.consume(docs_used)
+                self.examples_consumed += docs_used
+                self.token_count += int((targets >= 0).sum().item())
                 micro_batches += 1
                 loss_value = loss.detach()
+                if self.tokens_exhausted():
+                    break
+            if micro_batches == 0:
+                break
             training.finish_gradient_update(
                 self.scaler,
                 self.optimizer,
@@ -178,9 +187,11 @@ class Trainer:
                 tc.grad_clip,
                 micro_batches,
             )
-            self.tracker.finish_update()
-            update = self.tracker.update_count
-            finish = self.tracker.done and self.train_loader.done
+            self.update_count += 1
+            update = self.update_count
+            if self.train_loader.done:
+                self.epoch += 1
+            finish = self.epoch >= tc.num_epochs or self.tokens_exhausted()
 
             if finish and tc.eval_interval > 0:
                 metrics = self.evaluate()
@@ -208,7 +219,8 @@ def main(argv=None):
     parser.add_argument("--checkpoint-path", default=f"{default_model_path}/chpt.pt")
     parser.add_argument("--data-name", default="nvidia/climbmix")
     parser.add_argument("--num-epochs", type=int, default=1)
-    parser.add_argument("--examples-per-update", type=int, default=64)
+    parser.add_argument("--num-tokens", type=int, default=None)
+    parser.add_argument("--logical-batch-size", type=int, default=64)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--buffer-size", type=int, default=1000)
     parser.add_argument("--tokenizer-batch-size", type=int, default=128)
@@ -232,8 +244,10 @@ def main(argv=None):
     args.model_name = default_model_name
     if args.num_epochs <= 0:
         parser.error("--num-epochs must be positive")
-    if args.examples_per_update <= 0:
-        parser.error("--examples-per-update must be positive")
+    if args.num_tokens is not None and args.num_tokens <= 0:
+        parser.error("--num-tokens must be positive")
+    if args.logical_batch_size <= 0:
+        parser.error("--logical-batch-size must be positive")
     configs = load_config(args.model_name)
     Trainer(configs["model"], configs["tokenizer"], args).train()
 

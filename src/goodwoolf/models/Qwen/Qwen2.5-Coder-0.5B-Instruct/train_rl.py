@@ -15,7 +15,6 @@ from goodwoolf.utils.training import (
     load_model_state,
     make_context,
     resolve_device,
-    restore_progress,
     set_lr,
 )
 
@@ -42,37 +41,26 @@ class Trainer:
             print(f"Tokenizer not found for {train_config.model_name}", file=sys.stderr)
             sys.exit(1)
 
-        self.train_loader = RLDataLoader(load_data(train_config.data_name, train_config.train_split), tokenizer)
+        self.train_dataset = load_data(train_config.data_name, train_config.train_split)
         self.val_loader = RLDataLoader(load_data(train_config.data_name, train_config.val_split), tokenizer)
-        self.num_train_records = len(self.train_loader.dataset)
-        if self.num_train_records == 0 or len(self.val_loader.dataset) == 0:
-            raise ValueError(
-                f"Dataset {train_config.data_name} is missing "
-                f"{train_config.train_split}/{train_config.val_split} records"
-            )
-        self.total_examples = self.num_train_records * train_config.num_epochs
+        self.train_loader = RLDataLoader(self.train_dataset, tokenizer)
+        self.epoch = 0
 
         self.model, checkpoint = load_model_state(
             train_config.model_name,
             train_config.load_model,
             train_config.checkpoint_path,
         )
-        examples_consumed, update_count = restore_progress(
-            checkpoint,
-            train_config.examples_per_update,
-            self.total_examples,
-        )
+        self.update_count = checkpoint.get("update_count", checkpoint.get("step", 0)) if checkpoint else 0
         self.example_idx = checkpoint.get("example_idx", 0) if checkpoint else 0
-        self.tracker = training.ExampleUpdateTracker(
-            examples_per_update=train_config.examples_per_update,
-            total_examples=self.total_examples,
-            examples_consumed=examples_consumed,
-            update_count=update_count,
-        )
-        if checkpoint and "loader_state" in checkpoint:
-            self.train_loader.load_state_dict(checkpoint["loader_state"])
-        elif checkpoint:
-            print("Checkpoint has no data stream state; restarting data stream", file=sys.stderr)
+        self.token_count = checkpoint.get("token_count", 0) if checkpoint else 0
+        if checkpoint:
+            self.epoch = checkpoint.get("epoch", 0)
+            if "loader_state" in checkpoint:
+                self.train_loader.load_state_dict(checkpoint["loader_state"])
+            else:
+                self.train_loader = RLDataLoader(self.train_dataset, tokenizer)
+                print("Checkpoint has no data stream state; restarting data stream", file=sys.stderr)
 
         self.model.to(self.device)
         if self.device_type == "cuda":
@@ -81,7 +69,7 @@ class Trainer:
         self.optimizer = configure_optimizers(self.model, train_config, self.device_type)
         if checkpoint and "optimizer" in checkpoint:
             self.optimizer.load_state_dict(checkpoint["optimizer"])
-        self.apply_lr(self.tracker.progress)
+        self.apply_lr(self.progress())
 
         n_params = sum(p.numel() for p in self.model.parameters())
         print(f"number of parameters: {n_params / 1e6:.2f}M", file=sys.stderr)
@@ -90,6 +78,16 @@ class Trainer:
         lr = self.train_config.learning_rate * max(0.0, 1.0 - progress)
         set_lr(self.optimizer, lr)
         return lr
+
+    def tokens_exhausted(self):
+        tc = self.train_config
+        return tc.num_tokens is not None and self.token_count >= tc.num_tokens
+
+    def progress(self):
+        tc = self.train_config
+        if tc.num_tokens is not None:
+            return min(self.token_count / tc.num_tokens, 1.0)
+        return min(self.epoch / tc.num_epochs, 1.0)
 
     def sample_rollout(self, update):
         tc = self.train_config
@@ -153,8 +151,9 @@ class Trainer:
         checkpoint = {
             "model": self.model.state_dict(),
             "optimizer": self.optimizer.state_dict(),
-            "update_count": self.tracker.update_count,
-            "examples_consumed": self.tracker.examples_consumed,
+            "update_count": self.update_count,
+            "token_count": self.token_count,
+            "epoch": self.epoch,
             "example_idx": self.example_idx,
             "last_update": last_update,
             "loader_state": self.train_loader.state_dict(),
@@ -168,16 +167,18 @@ class Trainer:
     def train(self):
         tc = self.train_config
         t0 = time.time()
-        while not self.tracker.done:
-            update = self.tracker.update_count
-            group_size = self.tracker.group_size()
-            lr_scale = self.apply_lr(self.tracker.progress)
+        while self.epoch < tc.num_epochs and not self.tokens_exhausted():
+            self.train_loader = RLDataLoader(self.train_dataset, self.tokenizer)
+            update = self.update_count
+            lr_scale = self.apply_lr(self.progress())
             if tc.eval_every > 0 and update % tc.eval_every == 0:
                 self.evaluate(update)
 
             rewards_list = []
             sequence_lengths = []
-            for _ in range(group_size):
+            for _ in range(tc.logical_batch_size):
+                if self.train_loader.done:
+                    break
                 inputs_all, targets_all, rewards_all, sequences = self.sample_rollout(update)
                 self.model.train()
                 num_passes = (inputs_all.size(0) + tc.device_batch_size - 1) // tc.device_batch_size
@@ -188,28 +189,35 @@ class Trainer:
                     targets = targets_all[b0:b1]
                     rewards = rewards_all[b0:b1]
                     logp = -training.token_losses(self.model, inputs, targets, self.ctx)
-                    loss = rl_loss(logp, targets, rewards, num_passes * group_size)
+                    loss = rl_loss(logp, targets, rewards, num_passes * tc.logical_batch_size)
                     loss.backward()
                 rewards_list.append(rewards_all.mean().item())
                 sequence_lengths.extend(len(sequence) for sequence in sequences)
-                self.tracker.consume(1)
+                self.token_count += int((targets_all >= 0).sum().item())
 
+            if not rewards_list:
+                break
             self.optimizer.step()
             self.optimizer.zero_grad(set_to_none=True)
-            self.tracker.finish_update()
-            update = self.tracker.update_count
+            self.update_count += 1
+            update = self.update_count
+            if self.train_loader.done:
+                self.epoch += 1
+            done = self.epoch >= tc.num_epochs or self.tokens_exhausted()
             mean_reward = sum(rewards_list) / max(1, len(rewards_list))
             mean_length = sum(sequence_lengths) / max(1, len(sequence_lengths))
             if update % tc.log_interval == 0:
                 elapsed = (time.time() - t0) * 1000
                 print(
-                    f"update {update}/{self.tracker.total_updates}: reward {mean_reward:.4f}, "
+                    f"update {update}: reward {mean_reward:.4f}, "
                     f"length {mean_length:.2f}, lr scale {lr_scale:.4f}, time {elapsed:.2f}ms",
                     file=sys.stderr,
                 )
             t0 = time.time()
-            if tc.save_every > 0 and ((update > 0 and update % tc.save_every == 0) or self.tracker.done):
-                self.save_checkpoint(last_update=self.tracker.done)
+            if tc.save_every > 0 and ((update > 0 and update % tc.save_every == 0) or done):
+                self.save_checkpoint(last_update=done)
+            if done:
+                break
 
 
 def main(argv=None):
@@ -222,7 +230,8 @@ def main(argv=None):
     parser.add_argument("--train-split", default="train")
     parser.add_argument("--val-split", default="test")
     parser.add_argument("--num-epochs", type=int, default=1)
-    parser.add_argument("--examples-per-update", type=int, default=16)
+    parser.add_argument("--num-tokens", type=int, default=None)
+    parser.add_argument("--logical-batch-size", type=int, default=16)
     parser.add_argument("--batch-size", "--device-batch-size", dest="device_batch_size", type=int, default=8)
     parser.add_argument("--num-samples", type=int, default=16)
     parser.add_argument("--max-new-tokens", type=int, default=256)
@@ -242,8 +251,10 @@ def main(argv=None):
     args.model_name = default_model_name
     if args.num_epochs <= 0:
         parser.error("--num-epochs must be positive")
-    if args.examples_per_update <= 0:
-        parser.error("--examples-per-update must be positive")
+    if args.num_tokens is not None and args.num_tokens <= 0:
+        parser.error("--num-tokens must be positive")
+    if args.logical_batch_size <= 0:
+        parser.error("--logical-batch-size must be positive")
     configs = load_config(args.model_name)
     Trainer(configs["model"], configs["tokenizer"], args).train()
 
