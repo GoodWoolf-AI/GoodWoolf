@@ -111,61 +111,6 @@ def reward(reference_answer, completion):
     return float(evaluate(reference_answer, completion))
 
 
-class ExampleUpdateTracker:
-    def __init__(self, examples_per_update, total_examples, examples_consumed=0, update_count=0):
-        if examples_per_update <= 0:
-            raise ValueError("examples_per_update must be positive")
-        if total_examples <= 0:
-            raise ValueError("total_examples must be positive")
-        if examples_consumed < 0 or examples_consumed > total_examples:
-            raise ValueError("examples_consumed must be between zero and total_examples")
-        if update_count < 0:
-            raise ValueError("update_count must be non-negative")
-        self.examples_per_update = examples_per_update
-        self.total_examples = total_examples
-        self.examples_consumed = examples_consumed
-        self.update_count = update_count
-
-    @property
-    def done(self):
-        return self.examples_consumed >= self.total_examples
-
-    @property
-    def progress(self):
-        return min(self.examples_consumed / self.total_examples, 1.0)
-
-    @property
-    def total_updates(self):
-        return (self.total_examples + self.examples_per_update - 1) // self.examples_per_update
-
-    def group_size(self):
-        return min(self.examples_per_update, self.total_examples - self.examples_consumed)
-
-    def consume(self, count):
-        if count <= 0:
-            raise ValueError("count must be positive")
-        if self.examples_consumed + count > self.total_examples:
-            raise ValueError("cannot consume more examples than total_examples")
-        self.examples_consumed += count
-
-    def finish_update(self):
-        self.update_count += 1
-
-    def state_dict(self):
-        return {
-            "examples_per_update": self.examples_per_update,
-            "total_examples": self.total_examples,
-            "examples_consumed": self.examples_consumed,
-            "update_count": self.update_count,
-        }
-
-    def load_state_dict(self, state):
-        self.examples_per_update = state.get("examples_per_update", self.examples_per_update)
-        self.total_examples = state.get("total_examples", self.total_examples)
-        self.examples_consumed = state.get("examples_consumed", 0)
-        self.update_count = state.get("update_count", 0)
-
-
 def finish_gradient_update(scaler, optimizer, parameters, grad_clip, divisor):
     if divisor <= 0:
         raise ValueError("divisor must be positive")

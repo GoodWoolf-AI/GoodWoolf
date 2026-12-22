@@ -286,10 +286,7 @@ class NTPDataLoader:
         device_type,
         buffer_size=1000,
         tokenizer_batch_size=128,
-        num_epochs=None,
     ):
-        if num_epochs is not None and num_epochs <= 0:
-            raise ValueError("num_epochs must be positive")
         self.dataset = dataset
         self.tokenizer = tokenizer
         self.batch_size = batch_size
@@ -298,12 +295,9 @@ class NTPDataLoader:
         self.device_type = device_type
         self.buffer_size = buffer_size
         self.tokenizer_batch_size = tokenizer_batch_size
-        self.num_epochs = num_epochs
         self.bos_token_id = self._bos_token_id()
-        self.epoch = 0
         self.record_index = 0
         self.iterator = iter(dataset)
-        self.epoch_finished = False
         self.exhausted = False
         self.doc_buffer = []
 
@@ -318,37 +312,18 @@ class NTPDataLoader:
         try:
             text = next(self.iterator)
         except StopIteration:
-            self.epoch_finished = True
             return None
         self.record_index += 1
         return text
-
-    def _advance_epoch(self):
-        if self.num_epochs is None:
-            self.epoch += 1
-        elif self.epoch + 1 >= self.num_epochs:
-            self.exhausted = True
-            return
-        else:
-            self.epoch += 1
-        self.record_index = 0
-        self.iterator = iter(self.dataset)
-        self.epoch_finished = False
 
     def _next_texts(self):
         texts = []
         while len(texts) < self.tokenizer_batch_size:
             text = self._next_text_from_epoch()
             if text is None:
-                if not texts and self.record_index == 0 and not self.exhausted:
+                if not texts and self.record_index == 0:
                     raise ValueError("Dataset contains no documents")
-                if self.epoch_finished:
-                    self._advance_epoch()
-                if texts:
-                    break
-                if self.exhausted:
-                    return None
-                continue
+                break
             texts.append(text)
         return texts if texts else None
 
@@ -356,6 +331,7 @@ class NTPDataLoader:
         while len(self.doc_buffer) < self.buffer_size:
             texts = self._next_texts()
             if texts is None:
+                self.exhausted = True
                 return bool(self.doc_buffer)
             encoded = self.tokenizer(texts, add_special_tokens=False)["input_ids"]
             for ids in encoded:
@@ -439,19 +415,13 @@ class NTPDataLoader:
 
     def state_dict(self):
         return {
-            "num_epochs": self.num_epochs,
-            "epoch": self.epoch,
             "record_index": self.record_index,
-            "epoch_finished": self.epoch_finished,
             "exhausted": self.exhausted,
             "doc_buffer": [list(doc) for doc in self.doc_buffer],
         }
 
     def load_state_dict(self, state):
-        self.num_epochs = state.get("num_epochs", self.num_epochs)
-        self.epoch = state.get("epoch", 0)
         self.record_index = state.get("record_index", 0)
-        self.epoch_finished = state.get("epoch_finished", False)
         self.exhausted = state.get("exhausted", False)
         self.doc_buffer = [list(doc) for doc in state.get("doc_buffer", [])]
         self.iterator = iter(self.dataset)
@@ -474,10 +444,7 @@ class SFTDataLoader:
         buffer_size,
         device,
         device_type,
-        num_epochs=None,
     ):
-        if num_epochs is not None and num_epochs <= 0:
-            raise ValueError("num_epochs must be positive")
         if max_seq_len <= 0:
             raise ValueError("max_seq_len must be positive")
         if batch_size <= 0:
@@ -496,8 +463,6 @@ class SFTDataLoader:
         self.device = device
         self.device_type = device_type
         self.bos_token_id = get_bos_token_id(tokenizer)
-        self.num_epochs = num_epochs
-        self.epoch = 0
         self.record_index = 0
         self.iterator = iter(dataset)
         self._finished = False
@@ -508,21 +473,11 @@ class SFTDataLoader:
         return self._finished and not self.buffer
 
     def _next_record(self):
-        while True:
-            try:
-                return next(self.iterator)
-            except StopIteration:
-                if self.num_epochs is None:
-                    self.epoch += 1
-                    self.record_index = 0
-                    self.iterator = iter(self.dataset)
-                    continue
-                if self.epoch + 1 >= self.num_epochs:
-                    self._finished = True
-                    return None
-                self.epoch += 1
-                self.record_index = 0
-                self.iterator = iter(self.dataset)
+        try:
+            return next(self.iterator)
+        except StopIteration:
+            self._finished = True
+            return None
 
     def _next_sample(self):
         if self._finished:
@@ -608,16 +563,12 @@ class SFTDataLoader:
 
     def state_dict(self):
         return {
-            "num_epochs": self.num_epochs,
-            "epoch": self.epoch,
             "record_index": self.record_index,
             "finished": self._finished,
             "buffer": [(list(ids), list(mask)) for ids, mask in self.buffer],
         }
 
     def load_state_dict(self, state):
-        self.num_epochs = state.get("num_epochs", self.num_epochs)
-        self.epoch = state.get("epoch", 0)
         self.record_index = state.get("record_index", 0)
         self._finished = state.get("finished", False)
         self.buffer = [(list(ids), list(mask)) for ids, mask in state.get("buffer", [])]
@@ -635,24 +586,29 @@ class RLDataLoader:
     def __init__(self, dataset, tokenizer):
         self.dataset = dataset
         self.tokenizer = tokenizer
-        self.epoch = 0
         self.record_index = 0
         self.iterator = iter(dataset)
+        self._finished = False
+
+    @property
+    def done(self):
+        return self._finished
 
     def _next_record(self):
-        while True:
-            try:
-                record = next(self.iterator)
-            except StopIteration:
-                self.epoch += 1
-                self.record_index = 0
-                self.iterator = iter(self.dataset)
-                continue
-            self.record_index += 1
-            return record
+        if self._finished:
+            return None
+        try:
+            record = next(self.iterator)
+        except StopIteration:
+            self._finished = True
+            return None
+        self.record_index += 1
+        return record
 
     def next_batch(self):
         conversation = self._next_record()
+        if conversation is None:
+            return None
         messages = list(conversation["messages"])
         if messages and messages[-1]["role"] == "assistant":
             messages.pop()
@@ -667,13 +623,13 @@ class RLDataLoader:
 
     def state_dict(self):
         return {
-            "epoch": self.epoch,
             "record_index": self.record_index,
+            "finished": self._finished,
         }
 
     def load_state_dict(self, state):
-        self.epoch = state.get("epoch", 0)
         self.record_index = state.get("record_index", 0)
+        self._finished = state.get("finished", False)
         self.iterator = iter(self.dataset)
         for _ in range(self.record_index):
             try:

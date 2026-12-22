@@ -51,7 +51,6 @@ class Trainer:
 
         self.train_dataset = train_dataset
         self.val_dataset = val_dataset
-        self.total_examples = len(train_dataset) * train_config.num_epochs
         self.source_kwargs = dict(
             tokenizer=tokenizer,
             max_seq_len=self.max_seq_len,
@@ -60,7 +59,8 @@ class Trainer:
             device=self.device,
             device_type=self.device_type,
         )
-        self.train_loader = SFTDataLoader(train_dataset, num_epochs=train_config.num_epochs, **self.source_kwargs)
+        self.train_loader = SFTDataLoader(train_dataset, **self.source_kwargs)
+        self.epoch = 0
 
         ckpt = None
         if os.path.exists(train_config.checkpoint_path):
@@ -76,18 +76,16 @@ class Trainer:
             print("Training requires initial weights (checkpoint or safetensors)", file=sys.stderr)
             sys.exit(1)
 
-        examples_consumed = ckpt.get("examples_consumed", 0) if ckpt is not None else 0
-        update_count = ckpt.get("update_count", ckpt.get("iter_num", 0)) if ckpt is not None else 0
-        self.tracker = training.ExampleUpdateTracker(
-            examples_per_update=train_config.examples_per_update,
-            total_examples=self.total_examples,
-            examples_consumed=examples_consumed,
-            update_count=update_count,
-        )
-        if ckpt is not None and "loader_state" in ckpt:
-            self.train_loader.load_state_dict(ckpt["loader_state"])
-        elif ckpt is not None:
-            print("Checkpoint has no data stream state; restarting data streams", file=sys.stderr)
+        self.examples_consumed = ckpt.get("examples_consumed", 0) if ckpt is not None else 0
+        self.update_count = ckpt.get("update_count", ckpt.get("iter_num", 0)) if ckpt is not None else 0
+        self.token_count = ckpt.get("token_count", 0) if ckpt is not None else 0
+        if ckpt is not None:
+            self.epoch = ckpt.get("epoch", 0)
+            if "loader_state" in ckpt:
+                self.train_loader.load_state_dict(ckpt["loader_state"])
+            else:
+                self.train_loader = SFTDataLoader(train_dataset, **self.source_kwargs)
+                print("Checkpoint has no data stream state; restarting data streams", file=sys.stderr)
 
         self.model.to(self.device)
         if self.device_type == "cuda":
@@ -191,12 +189,24 @@ class Trainer:
         self.model.train()
         return metrics
 
+    def tokens_exhausted(self):
+        tc = self.train_config
+        return tc.num_tokens is not None and self.token_count >= tc.num_tokens
+
+    def progress(self):
+        tc = self.train_config
+        if tc.num_tokens is not None:
+            return min(self.token_count / tc.num_tokens, 1.0)
+        return min(self.epoch / tc.num_epochs, 1.0)
+
     def save_checkpoint(self, last_update=False):
         checkpoint = {
             "model": self.model.state_dict(),
             "optimizer": self.optimizer.state_dict(),
-            "update_count": self.tracker.update_count,
-            "examples_consumed": self.tracker.examples_consumed,
+            "update_count": self.update_count,
+            "examples_consumed": self.examples_consumed,
+            "token_count": self.token_count,
+            "epoch": self.epoch,
             "best_val_bpb": self.best_val_bpb,
             "last_update": last_update,
             "loader_state": self.train_loader.state_dict(),
@@ -212,12 +222,9 @@ class Trainer:
         t0 = time.time()
         self.model.train()
 
-        while not self.tracker.done:
-            group_size = self.tracker.group_size()
-            progress = min(
-                (self.tracker.examples_consumed + group_size) / self.total_examples,
-                1.0,
-            )
+        while self.epoch < tc.num_epochs and not self.tokens_exhausted():
+            self.train_loader = SFTDataLoader(self.train_dataset, **self.source_kwargs)
+            progress = self.progress()
             multiplier = self.get_lr_multiplier(progress)
             for group in self.optimizer.param_groups:
                 group["lr"] = group["base_lr"] * multiplier
@@ -225,20 +232,27 @@ class Trainer:
             pending_examples = 0
             micro_batches = 0
             loss_value = None
-            while pending_examples < group_size:
-                batch = self.train_loader.next_batch(max_examples=group_size - pending_examples)
+            while pending_examples < tc.logical_batch_size:
+                batch = self.train_loader.next_batch(max_examples=tc.logical_batch_size - pending_examples)
                 if batch is None:
+                    if micro_batches == 0:
+                        break
                     raise RuntimeError("SFT data stream ended before the update boundary")
                 inputs, targets, items_used, _ = batch
                 with self.ctx:
                     loss = self.model(input_ids=inputs, labels=targets).loss
                 self.scaler.scale(loss).backward()
                 pending_examples += items_used
-                self.tracker.consume(items_used)
+                self.examples_consumed += items_used
+                self.token_count += int(targets.sum().item())
                 micro_batches += 1
                 loss_value = loss.detach()
-            if pending_examples != group_size:
+                if self.tokens_exhausted():
+                    break
+            if tc.num_tokens is None and micro_batches > 0 and pending_examples != tc.logical_batch_size:
                 raise RuntimeError("SFT update consumed the wrong number of examples")
+            if micro_batches == 0:
+                break
 
             training.finish_gradient_update(
                 self.scaler,
@@ -247,10 +261,12 @@ class Trainer:
                 tc.grad_clip,
                 micro_batches,
             )
-            self.tracker.finish_update()
-            update = self.tracker.update_count
-            epoch = min(self.tracker.examples_consumed // len(self.train_dataset) + 1, tc.num_epochs)
-            finish = self.tracker.done and self.train_loader.done
+            self.update_count += 1
+            update = self.update_count
+            if self.train_loader.done:
+                self.epoch += 1
+            epoch = self.epoch
+            finish = self.epoch >= tc.num_epochs or self.tokens_exhausted()
 
             if finish or (tc.eval_interval > 0 and update % tc.eval_interval == 0):
                 metrics = self.evaluate()
@@ -289,7 +305,8 @@ def main(argv=None):
     parser.add_argument("--train-split", default="train")
     parser.add_argument("--val-split", default="test")
     parser.add_argument("--num-epochs", type=int, default=1)
-    parser.add_argument("--examples-per-update", type=int, default=64)
+    parser.add_argument("--num-tokens", type=int, default=None)
+    parser.add_argument("--logical-batch-size", type=int, default=64)
     parser.add_argument("--max-seq-len", type=int, default=None)
     parser.add_argument("--batch-size", "--device-batch-size", dest="batch_size", type=int, default=8)
     parser.add_argument("--buffer-size", type=int, default=100)
@@ -311,8 +328,10 @@ def main(argv=None):
     args.model_name = default_model_name
     if args.num_epochs <= 0:
         parser.error("--num-epochs must be positive")
-    if args.examples_per_update <= 0:
-        parser.error("--examples-per-update must be positive")
+    if args.num_tokens is not None and args.num_tokens <= 0:
+        parser.error("--num-tokens must be positive")
+    if args.logical_batch_size <= 0:
+        parser.error("--logical-batch-size must be positive")
     if args.batch_size <= 0:
         parser.error("--batch-size must be positive")
     if args.buffer_size <= 0:
