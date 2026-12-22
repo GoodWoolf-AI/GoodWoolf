@@ -279,18 +279,42 @@ def push_model(model_name, stage):
     if find_entry(entries, id=model_hash) is None:
         create_entry(model_name, stage, model_url)
 
-    pr = api.create_pull_request(
-        repo_id=LEDGER_REPO_ID,
-        repo_type="dataset",
-        title=f"Model ledger update: {model_name}",
-        description=f"Add {stage} ledger entry for {model_name}.",
-    )
-    api.upload_file(
+    # all-in-one PR when uploading one file
+    commit = api.upload_file(
         path_or_fileobj=str(ledger_file),
         path_in_repo=f"{model_name}/{LEDGER_FILE_NAME}",
         repo_id=LEDGER_REPO_ID,
         repo_type="dataset",
-        revision=f"refs/pr/{pr.num}",
-        commit_message="Training checkpoint",
+        create_pr=True,
+        commit_message=f"Model ledger update: {model_name}",
+        commit_description=f"Add {stage} ledger entry for {model_name}",
     )
-    print(pr.url)
+
+    # # create PR
+    # pr = api.create_pull_request(
+    #     repo_id=LEDGER_REPO_ID,
+    #     repo_type="dataset",
+    #     title=f"Model ledger update: {model_name}",
+    #     description=f"Add {stage} ledger entry for {model_name}",
+    # )
+
+    # # upload file(s)
+    # api.upload_file(
+    #     path_or_fileobj=str(ledger_file),
+    #     path_in_repo=f"{model_name}/{LEDGER_FILE_NAME}",
+    #     repo_id=LEDGER_REPO_ID,
+    #     repo_type="dataset",
+    #     revision=f"refs/pr/{pr.num}",
+    #     commit_message=f"Model ledger update: {model_name}",
+    # )
+
+    # # change status to open
+    # api.change_discussion_status(
+    #     repo_id=LEDGER_REPO_ID,
+    #     repo_type="dataset",
+    #     discussion_num=1,   # or the number from the PR URL
+    #     new_status="open",
+    # )
+
+    print(f"PR number: {commit.pr_num}")
+    print(f"PR url: {commit.pr_url}")
