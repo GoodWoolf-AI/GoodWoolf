@@ -126,6 +126,41 @@ def list_weights(path):
     print(f"{'total':60s} {'':20s} {total:>12,}")
 
 
+def model_status(model_name):
+    """Print status information for a model."""
+    yaml_path = config_path(model_name) / "model.yaml"
+    config_ok = False
+    if yaml_path.exists():
+        try:
+            config = load_config(model_name)
+            config_ok = config["model"] is not None
+        except Exception:
+            config_ok = False
+
+    weights_path = model_path(model_name)
+    state_dict = None
+    if os.path.isdir(weights_path):
+        try:
+            state_dict = load_safetensors(weights_path)
+        except Exception:
+            state_dict = None
+
+    print(f"Model:           {model_name}")
+    print(f"Config present:  {'Yes' if config_ok else 'No'}")
+    print(f"Weights present: {'Yes' if state_dict is not None else 'No'}")
+    if state_dict is not None:
+        print("Weight shapes:")
+        total = 0
+        for name, tensor in state_dict.items():
+            dims = tuple(tensor.shape)
+            nelems = 1
+            for d in dims:
+                nelems *= d
+            print(f"  {name:60s} {str(dims):20s} {nelems:>12,}")
+            total += nelems
+        print(f"Total params: {total:,}")
+
+
 def load_config(model_name):
     from transformers import AutoConfig
 

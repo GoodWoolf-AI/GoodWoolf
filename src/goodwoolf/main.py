@@ -134,6 +134,13 @@ def _model_config(args):
 
 
 # ============================================================
+# MODEL > STATUS
+# ============================================================
+def _model_status(args):
+    gw_models.model_status(args.model_name)
+
+
+# ============================================================
 # MODEL > TEMPLATE
 # ============================================================
 def _model_template(args):
@@ -363,6 +370,10 @@ def build_parser():
     model_config = model_commands.add_parser("config", help="Fetch model configuration to the model folder.")
     model_config.add_argument("model_name", help="Model name in format <vendor>/<model>.")
     model_config.set_defaults(func=_model_config)
+
+    model_status = model_commands.add_parser("status", help="Show model config, weights, and parameters.")
+    model_status.add_argument("model_name", help="Model name in format <vendor>/<model>.")
+    model_status.set_defaults(func=_model_status)
 
     model_template = model_commands.add_parser("template", help="Create model training code from a template.")
     model_template.add_argument("model_name", help="New model name in format <vendor>/<model>.")
