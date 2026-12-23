@@ -102,7 +102,7 @@ def _pull(args):
 # PUSH
 # ============================================================
 def _push(args):
-    gw_ledger.push_model(args.model_name, args.stage.upper())
+    gw_ledger.push_model(args.model_name, args.stage.upper(), args.pr_num)
 
 
 # ============================================================
@@ -340,6 +340,12 @@ def build_parser():
         type=str.upper,
         choices=gw_ledger.LEDGER_OPERATORS,
         help="Stage-code operator: RND, NTP, SFT, RL, or AGG.",
+    )
+    push.add_argument(
+        "--pr-num",
+        type=int,
+        default=None,
+        help="Existing ledger PR number to update instead of creating a new one.",
     )
     push.set_defaults(func=_push)
 

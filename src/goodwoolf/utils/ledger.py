@@ -92,6 +92,16 @@ def find_entry(entries, id=None, ops=None):
     return None
 
 
+def hf_commit_url(repo_id, commit, model_name):
+    """Build the base URL that model files can be downloaded from."""
+    return f"https://huggingface.co/{repo_id}/resolve/{commit}/{model_name}"
+
+
+def hf_pr_url(pr_num):
+    """Build the URL for a ledger pull request."""
+    return f"https://huggingface.co/datasets/{LEDGER_REPO_ID}/discussions/{pr_num}"
+
+
 def create_entry(model_name: str, operator: str, model_url=None):
     """Add an entry to the training ledger."""
     if operator not in LEDGER_OPERATORS:
@@ -240,7 +250,7 @@ def model_checkout(model_name, model_id):
     copy_dir(source_dir, target_dir)
 
 
-def push_model(model_name, stage):
+def push_model(model_name, stage, pr_num=None):
     """Upload active model head weights to a public HF checkpoint repo and record in ledger."""
     from huggingface_hub import HfApi
 
@@ -252,19 +262,17 @@ def push_model(model_name, stage):
     api = HfApi()
     user = api.whoami()["name"]
     repo_id = f"{user}/goodwoolf-checkpoint"
-    path_in_repo = model_name
 
     api.create_repo(repo_id=repo_id, repo_type="model", private=False, exist_ok=True)
     commit_info = api.upload_folder(
         repo_id=repo_id,
         repo_type="model",
         folder_path=str(local_dir),
-        path_in_repo=path_in_repo,
+        path_in_repo=model_name,
         allow_patterns=model_files,
         commit_message=f"Upload {model_name} weights",
     )
-
-    model_url = f"https://huggingface.co/{repo_id}/tree/{commit_info.oid}/{path_in_repo}"
+    model_url = hf_commit_url(repo_id, commit_info.oid, model_name)
 
     ledger_base = os.environ.get("GOODWOOLF_LEDGER")
     if not ledger_base:
@@ -280,15 +288,19 @@ def push_model(model_name, stage):
         create_entry(model_name, stage, model_url)
 
     # all-in-one PR when uploading one file
-    commit = api.upload_file(
-        path_or_fileobj=str(ledger_file),
-        path_in_repo=f"{model_name}/{LEDGER_FILE_NAME}",
-        repo_id=LEDGER_REPO_ID,
-        repo_type="dataset",
-        create_pr=True,
-        commit_message=f"Model ledger update: {model_name}",
-        commit_description=f"Add {stage} ledger entry for {model_name}",
-    )
+    upload_kwargs = {
+        "path_or_fileobj": str(ledger_file),
+        "path_in_repo": f"{model_name}/{LEDGER_FILE_NAME}",
+        "repo_id": LEDGER_REPO_ID,
+        "repo_type": "dataset",
+        "commit_message": f"Model ledger update: {model_name}",
+        "commit_description": f"Add {stage} ledger entry for {model_name}",
+    }
+    if pr_num is not None:
+        upload_kwargs["revision"] = f"refs/pr/{pr_num}"
+    else:
+        upload_kwargs["create_pr"] = True
+    commit = api.upload_file(**upload_kwargs)
 
     # # create PR
     # pr = api.create_pull_request(
@@ -316,5 +328,5 @@ def push_model(model_name, stage):
     #     new_status="open",
     # )
 
-    print(f"PR number: {commit.pr_num}")
-    print(f"PR url: {commit.pr_url}")
+    print(f"PR number: {pr_num if pr_num is not None else commit.pr_num}")
+    print(f"PR url: {hf_pr_url(pr_num) if pr_num is not None else commit.pr_num}")
