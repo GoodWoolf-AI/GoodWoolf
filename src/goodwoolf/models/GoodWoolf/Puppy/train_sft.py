@@ -244,7 +244,7 @@ class Trainer:
                 self.scaler.scale(loss).backward()
                 pending_examples += items_used
                 self.examples_consumed += items_used
-                self.token_count += int(targets.sum().item())
+                self.token_count += int((targets >= 0).sum().item())
                 micro_batches += 1
                 loss_value = loss.detach()
                 if self.tokens_exhausted():
