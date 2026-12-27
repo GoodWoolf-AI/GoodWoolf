@@ -9,7 +9,7 @@ import goodwoolf.utils.converse as gw_converse
 import goodwoolf.utils.models as gw_models
 import goodwoolf.utils.ledger as gw_ledger
 from goodwoolf.utils.system import import_file, model_path
-from goodwoolf.utils.training import TRAIN_STAGES
+from goodwoolf.utils.training import TRAIN_OPERATORS
 
 
 class CommandParser(argparse.ArgumentParser):
@@ -246,7 +246,7 @@ def _dataset_sample(args):
 # ============================================================
 def _train(args):
     vendor, model_dir = args.model_name.split("/")
-    script_name = f"train_{args.stage.lower()}.py"
+    script_name = f"train_{args.operator.lower()}.py"
     module_path = gw_models.MODEL_BASE / vendor / model_dir / script_name
     package_name = f"pipe.{vendor}.{model_dir}.{Path(script_name).stem}"
     trainer_args = list(getattr(args, "trainer_args", []))
@@ -488,13 +488,13 @@ def build_parser():
         "train",
         help="Train a model.",
         add_help=False,
-        usage=f"%(prog)s [-h] [--stage {{{','.join(TRAIN_STAGES)}}}] model_name [OPTIONS]",
+        usage=f"%(prog)s [-h] [--operator {{{','.join(TRAIN_OPERATORS)}}}] model_name [OPTIONS]",
     )
     train.add_argument("model_name", help="Model name in format <vendor>/<model>")
     train.add_argument(
-        "--stage",
+        "--operator",
         type=str.upper,
-        choices=TRAIN_STAGES,
+        choices=TRAIN_OPERATORS,
         default="NTP",
         help=(
             "TOK: tokenizer training (HF templates only prepare the token-byte cache). "

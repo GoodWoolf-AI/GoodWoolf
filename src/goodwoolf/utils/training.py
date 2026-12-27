@@ -13,7 +13,7 @@ import torch.nn.functional as F
 from goodwoolf.utils.models import load_model, config_path
 from goodwoolf.utils.system import tokenizer_path
 
-TRAIN_STAGES = ("TOK", "NTP", "SFT", "RL")
+TRAIN_OPERATORS = ("TOK", "NTP", "SFT", "RL")
 
 def resolve_device(train_config):
     has_cuda = torch.cuda.is_available()
@@ -209,7 +209,7 @@ def load_token_bytes(model_name, device):
         return token_bytes.to(device=device, dtype=torch.long)
 
     raise FileNotFoundError(
-        f"Token byte counts not found at {json_path} or {path}; run with --stage TOK first"
+        f"Token byte counts not found at {json_path} or {path}; run with --operator TOK first"
     )
 
 
