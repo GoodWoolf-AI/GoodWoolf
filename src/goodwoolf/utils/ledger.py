@@ -129,10 +129,7 @@ def create_entry(model_name: str, operator: str, input_ids=None, model_url=None)
     entry["url"] = model_url or "<your_model_url>"
     entry["weights"] = model_files
     entry["operator"] = operator
-    if input_ids is None:
-        entry = find_entry(entries, ops=[OP_RND, OP_AGG])
-        entry["inputs"] = [entry] if entry else entry["inputs"]
-    else:
+    if input_ids is not None:
         entry["inputs"] = input_ids
 
     if ledger_file.exists():
