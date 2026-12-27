@@ -22,7 +22,7 @@ MACHINE_ARGS 		?= --cpus 3 --memory 4096 --disk-size 100 --swap 0 \
 # Machine swap must be smaller than its disk size
 MACHINE_SWAP 		?= 80
 # Define container specs
-CONTAINER_ARGS		?= --cpus 2 --memory 3.5g --memory-swap 80g
+CONTAINER_ARGS		?= --cpus 2 --memory 3g --memory-swap 80g
 
 # Setup Python environment
 .PHONY: setup
@@ -112,6 +112,8 @@ machine-shell:
 	podman machine ssh $(MACHINE)
 machine-remove:
 	podman machine rm -f $(MACHINE)
+machine-stats:
+	podman --connection $(MACHINE) stats --no-stream --no-reset
 
 # Image management
 .PHONY: image-list image-create image-create-dev image-remove
