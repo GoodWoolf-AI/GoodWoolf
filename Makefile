@@ -13,13 +13,15 @@ GOODWOOLF_DATA 		?= $(HOME)/.goodwoolf/data
 GOODWOOLF_MODELS 	?= $(HOME)/.goodwoolf/models
 GOODWOOLF_LEDGER 	?= $(HOME)/.goodwoolf/ledger
 # Define machine specs and the disk size for swap
-MACHINE_ARGS 		?= --cpus 2 --memory 4096 --disk-size 100 --swap 0 \
+MACHINE_ARGS 		?= --cpus 3 --memory 4096 --disk-size 100 --swap 0 \
 					--volume $(HOME):$(HOME) \
 					--volume $(GOODWOOLF_DATA):$(GOODWOOLF_DATA) \
 					--volume $(GOODWOOLF_MODELS):$(GOODWOOLF_MODELS) \
 					--volume $(GOODWOOLF_LEDGER):$(GOODWOOLF_LEDGER)
 # Machine swap must be smaller than its disk size
 MACHINE_SWAP 		?= 80
+# Define container specs
+CONTAINER_ARGS		?= --cpus 2 --memory 3.5g --memory-swap 80g
 
 # Setup Python environment
 .PHONY: setup
@@ -125,17 +127,16 @@ image-create-dev:
 	--tag $(IMAGE) \
 	--file Dockerfile.dev .
 image-remove:
-	podman --connection $(MACHINE) rmi -f $(IMAGE)
-image-prune:
-	podman --connection goodwoolf-machine image prune -f
+	-podman --connection $(MACHINE) rmi -f $(IMAGE)
+	podman --connection $(MACHINE) image prune -f
 
 # Container management
 .PHONY: container-list container-create container-create-dev container-start container-stop container-shell container-remove
 container-list:
 	podman --connection $(MACHINE) ps -a
 container-create:
-	mkdir -p $(GOODWOOLF_DATA) $(GOODWOOLF_MODELS)
-	podman --connection $(MACHINE) create \
+	mkdir -p $(GOODWOOLF_DATA) $(GOODWOOLF_MODELS) $(GOODWOOLF_LEDGER)
+	podman --connection $(MACHINE) create $(CONTAINER_ARGS) \
 	--userns=keep-id --name goodwoolf \
 	--env GOODWOOLF_DATA=/goodwoolf/data \
 	--env GOODWOOLF_MODELS=/goodwoolf/models \
@@ -148,8 +149,8 @@ container-create:
 	$(IMAGE)
 	$(MAKE) container-start
 container-create-dev:
-	mkdir -p $(GOODWOOLF_DATA) $(GOODWOOLF_MODELS)
-	podman --connection $(MACHINE) create \
+	mkdir -p $(GOODWOOLF_DATA) $(GOODWOOLF_MODELS) $(GOODWOOLF_LEDGER)
+	podman --connection $(MACHINE) create $(CONTAINER_ARGS) \
 	--userns=keep-id --name goodwoolf \
 	--env GOODWOOLF_DATA=/goodwoolf/data \
 	--env GOODWOOLF_MODELS=/goodwoolf/models \

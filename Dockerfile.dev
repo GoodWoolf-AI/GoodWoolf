@@ -9,6 +9,7 @@ LABEL org.opencontainers.image.title="goodwoolf-dev" \
       org.opencontainers.image.licenses="MIT"
 
 # Install system packages
+ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends procps \
     && rm -rf /var/lib/apt/lists/*
