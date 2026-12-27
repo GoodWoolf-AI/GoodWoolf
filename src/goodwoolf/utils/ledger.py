@@ -309,7 +309,7 @@ def push_model(model_name, operator, input_ids=None, pr_num=None):
     #     repo_id=LEDGER_REPO_ID,
     #     repo_type="dataset",
     #     title=f"Model ledger update: {model_name}",
-    #     description=f"Add {stage} ledger entry for {model_name}",
+    #     description=f"Add {operator} ledger entry for {model_name}",
     # )
 
     # # upload file(s)
