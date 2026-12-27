@@ -23,13 +23,13 @@ LEDGER_ENTRY = {
     "url": None,
     "weights": [],
     "inputs": [],
-    "operator": None
+    "stage": None
 }
 
 OP_RND = "RND"  # Randomized
 OP_NTP = "NTP"  # Next Token Prediction
 OP_SFT = "SFT"  # Supervised Fine-Tuning
-OP_RL = "RL"  # Reinforcement Learning
+OP_RL  = "RL"   # Reinforcement Learning
 OP_AGG = "AGG"  # Aggregation
 
 LEDGER_OPERATORS = [
@@ -102,7 +102,7 @@ def hf_pr_url(pr_num):
     return f"https://huggingface.co/datasets/{LEDGER_REPO_ID}/discussions/{pr_num}"
 
 
-def create_entry(model_name: str, operator: str, model_url=None):
+def create_entry(model_name: str, operator: str, input_ids=None, model_url=None):
     """Add an entry to the training ledger."""
     if operator not in LEDGER_OPERATORS:
         raise ValueError(f"Invalid ledger operator {operator}.")
@@ -129,6 +129,11 @@ def create_entry(model_name: str, operator: str, model_url=None):
     entry["url"] = model_url or "<your_model_url>"
     entry["weights"] = model_files
     entry["operator"] = operator
+    if input_ids is None:
+        entry = find_entry(entries, ops=[OP_RND, OP_AGG])
+        entry["inputs"] = [entry] if entry else entry["inputs"]
+    else:
+        entry["inputs"] = input_ids
 
     if ledger_file.exists():
         with open(ledger_file, "r") as f:
@@ -250,7 +255,7 @@ def model_checkout(model_name, model_id):
     copy_dir(source_dir, target_dir)
 
 
-def push_model(model_name, stage, pr_num=None):
+def push_model(model_name, operator, input_ids=None, pr_num=None):
     """Upload active model head weights to a public HF checkpoint repo and record in ledger."""
     from huggingface_hub import HfApi
 
@@ -285,7 +290,7 @@ def push_model(model_name, stage, pr_num=None):
         with open(ledger_file, "r") as f:
             entries = json.load(f)
     if find_entry(entries, id=model_hash) is None:
-        create_entry(model_name, stage, model_url)
+        create_entry(model_name, operator, input_ids, model_url)
 
     # all-in-one PR when uploading one file
     upload_kwargs = {
@@ -294,7 +299,7 @@ def push_model(model_name, stage, pr_num=None):
         "repo_id": LEDGER_REPO_ID,
         "repo_type": "dataset",
         "commit_message": f"Model ledger update: {model_name}",
-        "commit_description": f"Add {stage} ledger entry for {model_name}",
+        "commit_description": f"Add {operator} ledger entry for {model_name}",
     }
     if pr_num is not None:
         upload_kwargs["revision"] = f"refs/pr/{pr_num}"

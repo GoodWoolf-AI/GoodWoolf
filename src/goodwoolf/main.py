@@ -9,8 +9,7 @@ import goodwoolf.utils.converse as gw_converse
 import goodwoolf.utils.models as gw_models
 import goodwoolf.utils.ledger as gw_ledger
 from goodwoolf.utils.system import import_file, model_path
-
-TRAIN_STAGES = ("TOK", "NTP", "SFT", "RL")
+from goodwoolf.utils.training import TRAIN_STAGES
 
 
 class CommandParser(argparse.ArgumentParser):
@@ -81,7 +80,8 @@ def _vendor_list(args):
 # LEDGER > CREATE
 # ============================================================
 def _ledger_create(args):
-    gw_ledger.create_entry(args.model_name, operator=args.stage.upper())
+    inputs = args.inputs.split(",") if args.inputs else None
+    gw_ledger.create_entry(args.model_name, operator=args.operator.upper(), input_ids=inputs)
 
 
 # ============================================================
@@ -102,7 +102,8 @@ def _pull(args):
 # PUSH
 # ============================================================
 def _push(args):
-    gw_ledger.push_model(args.model_name, args.stage.upper(), args.pr_num)
+    inputs = args.inputs.split(",") if args.inputs else None
+    gw_ledger.push_model(args.model_name, args.operator.upper(), inputs, args.pr_num)
 
 
 # ============================================================
@@ -310,11 +311,17 @@ def build_parser():
     ledger_create = ledger_commands.add_parser("create", help="Create a new ledger entry.")
     ledger_create.add_argument("model_name", help="Model name in format <vendor>/<model>.")
     ledger_create.add_argument(
-        "--stage",
+        "--operator",
         required=True,
         type=str.upper,
         choices=gw_ledger.LEDGER_OPERATORS,
         help="Stage-code operator: RND, NTP, SFT, RL, or AGG.",
+    )
+    ledger_create.add_argument(
+        "--inputs",
+        metavar="IDS",
+        default=None,
+        help="Comma-separated input model ids (e.g. id1,id2,id3).",
     )
     ledger_create.set_defaults(func=_ledger_create)
 
@@ -335,11 +342,17 @@ def build_parser():
     push = commands.add_parser("push", help="Push the model and create training ledger PR.")
     push.add_argument("model_name", help="Model name in format <vendor>/<model>.")
     push.add_argument(
-        "--stage",
+        "--operator",
         required=True,
         type=str.upper,
         choices=gw_ledger.LEDGER_OPERATORS,
         help="Stage-code operator: RND, NTP, SFT, RL, or AGG.",
+    )
+    push.add_argument(
+        "--inputs",
+        metavar="IDS",
+        default=None,
+        help="Comma-separated input model ids (e.g. id1,id2,id3).",
     )
     push.add_argument(
         "--pr-num",

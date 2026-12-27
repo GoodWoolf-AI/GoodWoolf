@@ -13,6 +13,8 @@ import torch.nn.functional as F
 from goodwoolf.utils.models import load_model, config_path
 from goodwoolf.utils.system import tokenizer_path
 
+TRAIN_STAGES = ("TOK", "NTP", "SFT", "RL")
+
 def resolve_device(train_config):
     has_cuda = torch.cuda.is_available()
     device = train_config.device or ("cuda" if has_cuda else "cpu")
