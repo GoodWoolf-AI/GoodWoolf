@@ -404,13 +404,7 @@ class NTPDataLoader:
             targets = targets.to(self.device)
         return inputs, targets, docs_used, self.done
 
-    def next_batch(self):
-        batch = self._build_batch()
-        if batch is None:
-            raise ValueError("Dataset contains no documents")
-        return batch[0], batch[1]
-
-    def next_update_batch(self, max_examples=None):
+    def next_batch(self, max_examples=None):
         return self._build_batch(max_examples=max_examples, mask_padding=True)
 
     def state_dict(self):

@@ -94,7 +94,7 @@ class Trainer:
 
             def batches(source=loader):
                 for _ in range(self.train_config.eval_iters):
-                    batch = source.next_update_batch()
+                    batch = source.next_batch()
                     if batch is None:
                         break
                     yield batch[0], batch[1]
@@ -162,7 +162,7 @@ class Trainer:
             micro_batches = 0
             loss_value = None
             while pending_examples < tc.logical_batch_size:
-                batch = self.train_loader.next_update_batch(max_examples=tc.logical_batch_size - pending_examples)
+                batch = self.train_loader.next_batch(max_examples=tc.logical_batch_size - pending_examples)
                 if batch is None:
                     if micro_batches == 0:
                         break
