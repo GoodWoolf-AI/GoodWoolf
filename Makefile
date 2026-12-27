@@ -4,8 +4,9 @@ VERSION  = $(shell sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
 TAG      = v$(VERSION)
 ARTIFACT = goodwoolf-$(TAG).zip
 REPO 	?= $(shell git remote get-url origin | sed -E 's#^(git@|ssh://git@|https://)[^:/]+[:/]##; s#\.git$$##')
-MACHINE ?= goodwoolf-machine
-IMAGE 	?= localhost/goodwoolf:latest
+MACHINE 			?= goodwoolf-machine
+IMAGE 				?= localhost/goodwoolf:latest
+CONTAINER 			?= goodwoolf
 CONTAINER_USER		?=
 PYTHON_VERSION		?= $(shell sed -n '1p' .python-version)
 # Define data and models location
@@ -137,7 +138,7 @@ container-list:
 container-create:
 	mkdir -p $(GOODWOOLF_DATA) $(GOODWOOLF_MODELS) $(GOODWOOLF_LEDGER)
 	podman --connection $(MACHINE) create $(CONTAINER_ARGS) \
-	--userns=keep-id --name goodwoolf \
+	--userns=keep-id --name $(CONTAINER) \
 	--env GOODWOOLF_DATA=/goodwoolf/data \
 	--env GOODWOOLF_MODELS=/goodwoolf/models \
 	--env GOODWOOLF_LEDGER=/goodwoolf/ledger \
@@ -151,7 +152,7 @@ container-create:
 container-create-dev:
 	mkdir -p $(GOODWOOLF_DATA) $(GOODWOOLF_MODELS) $(GOODWOOLF_LEDGER)
 	podman --connection $(MACHINE) create $(CONTAINER_ARGS) \
-	--userns=keep-id --name goodwoolf \
+	--userns=keep-id --name $(CONTAINER) \
 	--env GOODWOOLF_DATA=/goodwoolf/data \
 	--env GOODWOOLF_MODELS=/goodwoolf/models \
 	--env GOODWOOLF_LEDGER=/goodwoolf/ledger \
@@ -166,13 +167,13 @@ container-create-dev:
 	$(IMAGE)
 	$(MAKE) container-start
 container-start:
-	podman --connection $(MACHINE) start goodwoolf
+	podman --connection $(MACHINE) start $(CONTAINER)
 container-stop:
-	podman --connection $(MACHINE) stop goodwoolf
+	podman --connection $(MACHINE) stop $(CONTAINER)
 container-shell:
-	podman --connection $(MACHINE) exec -it$(if $(CONTAINER_USER), --user $(CONTAINER_USER),) goodwoolf bash
+	podman --connection $(MACHINE) exec -it$(if $(CONTAINER_USER), --user $(CONTAINER_USER),) $(CONTAINER) bash
 container-remove:
-	podman --connection $(MACHINE) rm -f goodwoolf
+	podman --connection $(MACHINE) rm -f $(CONTAINER)
 
 .PHONY: check-gh
 check-gh:
