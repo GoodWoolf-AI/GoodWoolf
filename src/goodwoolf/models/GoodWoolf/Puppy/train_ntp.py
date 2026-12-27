@@ -196,7 +196,7 @@ class Trainer:
         self.model.train()
 
         while self.epoch < tc.num_epochs and not self.tokens_exhausted():
-            print("Starting epoch {self.epoch}, tokens {self.token_count}")
+            print(f"Starting epoch {self.epoch+1}, tokens {self.token_count}", file=sys.stderr)
             self.train_loader = NTPDataLoader(self.train_dataset, **self.loader_kwargs)
             progress = self.progress()
             lr = self.get_lr(progress) if tc.decay_lr else tc.learning_rate
