@@ -14,7 +14,9 @@ from pathlib import Path
 
 import torch
 
-from goodwoolf.utils.converse import get_bos_token_id, render_conversation, render_prompt
+from goodwoolf.utils.converse import (
+    get_bos_token_id, render_conversation, render_prompt, record_text
+)
 from goodwoolf.utils.models import DATASET_BASE
 from goodwoolf.utils.system import dataset_path, ensure_dir, import_file
 
@@ -115,29 +117,22 @@ def write_text_splits(data_dir, splits, column="text"):
 
 
 def text_metadata(files, column="text"):
-    """Print document, character, and size statistics for text parquet files."""
-    import pyarrow.parquet as pq
-
-    total_docs = 0
-    total_chars = 0
-    total_bytes = 0
-
+    """Print statistics for one split, or for every split when ``split`` is None."""
     print("Splits:")
     for path in files:
-        parquet = pq.ParquetFile(path)
-        chars = 0
-        for batch in parquet.iter_batches(columns=[column], batch_size=1024):
-            for text in batch.column(0).to_pylist():
-                if text:
-                    chars += len(text)
-        size = path.stat().st_size
-        docs = parquet.metadata.num_rows
-        total_chars += chars
-        total_docs += docs
-        total_bytes += size
-        print(f"  {path.stem:<12} {docs:>10,} docs  {chars:>12,} chars  {size / 1e6:>8.2f} MB")
+        dataset = TextDataset([path], column=column)
+        count = 0
+        total_chars = 0
+        for record in dataset:
+            count += 1
+            total_chars += len(record)
 
-    print(f"  {'total':<12} {total_docs:>10,} docs  {total_chars:>12,} chars  {total_bytes / 1e6:>8.2f} MB")
+        print(f"File:            {path}")
+        print(f"Examples:        {count:,}")
+        print(f"Total chars:     {total_chars:,}")
+        if count:
+            print(f"Avg chars/ex:    {total_chars / count:,.1f}")
+        print(f"Format:          GoodWoolf conversation messages (SFT categorical)")
 
 
 def read_parquet_texts(paths, column="text"):
