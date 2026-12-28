@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 import goodwoolf.utils.converse as gw_converse
+import goodwoolf.utils.data as gw_data
 import goodwoolf.utils.models as gw_models
 import goodwoolf.utils.ledger as gw_ledger
 from goodwoolf.utils.system import import_file, model_path
@@ -234,11 +235,14 @@ def _dataset_metadata(args):
 # DATASET > SAMPLE
 # ============================================================
 def _dataset_sample(args):
-    module = _dataset_module(args)
-    split = args.split
-    if split is not None and split not in module.SPLITS:
-        _error(f"Invalid split: {split}")
-    module.sample(args.start, args.count, split=split)
+    gw_data.dataset_sample(
+        args.data_name,
+        args.start,
+        args.count,
+        split=args.split,
+        seed=args.seed,
+        save_as=args.save_as,
+    )
 
 
 # ============================================================
@@ -481,6 +485,13 @@ def build_parser():
     dataset_sample.add_argument("start", nargs="?", type=int, default=0, help="Start index.")
     dataset_sample.add_argument("count", nargs="?", type=int, default=1, help="Number of samples.")
     dataset_sample.add_argument("--split", help="Split to inspect (default: all).")
+    dataset_sample.add_argument("--seed", type=int, default=None, help="Shuffle with this seed before sampling.")
+    dataset_sample.add_argument(
+        "--save-as",
+        metavar="DATASET",
+        default=None,
+        help="Save samples to <vendor>/<dataset> instead of printing.",
+    )
     dataset_sample.set_defaults(func=_dataset_sample)
 
     # TRAIN

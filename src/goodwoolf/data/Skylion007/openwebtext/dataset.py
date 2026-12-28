@@ -8,7 +8,7 @@ train split.
 
 Usage:
     python -m goodwoolf.data.Skylion007.openwebtext.dataset [--fetch] [--prepare]
-                                                 [--sample START COUNT]
+                                                
 
 Writes ``train.parquet`` and ``test.parquet`` under
 ``<GOODWOOLF_DATA>/Skylion007/openwebtext``.
@@ -16,7 +16,6 @@ Writes ``train.parquet`` and ``test.parquet`` under
 
 import sys
 import argparse
-from itertools import islice
 from pathlib import Path
 
 from goodwoolf.utils.data import (
@@ -96,7 +95,7 @@ def _resolve_requested_split(split):
     return mapping[split]
 
 
-def load_data(split=None):
+def load_data(split=None, raw=False):
     resolved = _resolve_requested_split(split)
     data_dir = dataset_path(DATA_NAME)
     if resolved is None:
@@ -129,20 +128,6 @@ def metadata(split=None):
     print("Format: parquet text column (tokenized at training time)")
 
 
-def sample(start=0, count=1, split=None):
-    resolved = _resolve_requested_split(split)
-    data_dir = dataset_path(DATA_NAME)
-    names = SPLITS if resolved is None else (resolved,)
-    for name in names:
-        files = [Path(data_dir) / f"{name}.parquet"]
-        if not files[0].exists():
-            raise FileNotFoundError(f"Dataset split not found at {files[0]}; run with --prepare first")
-        print(f"Sample ({name}):")
-        for line in islice(TextDataset(files=files), start, start + count):
-            print(line)
-            print()
-
-
 def main(argv=None, prog=None):
     parser = argparse.ArgumentParser(prog=prog, description="Prepare OpenWebText as multi-line text")
     actions = parser.add_subparsers(dest="action")
@@ -152,16 +137,6 @@ def main(argv=None, prog=None):
 
     metadata_parser = actions.add_parser("metadata", help="Print dataset statistics and splits.")
     metadata_parser.add_argument(
-        "--split",
-        choices=("train", "val", "test"),
-        default=None,
-        help="Split to inspect: train, val, test (default: all).",
-    )
-
-    sample_parser = actions.add_parser("sample", help="Print COUNT samples starting at START.")
-    sample_parser.add_argument("start", nargs="?", type=int, default=0)
-    sample_parser.add_argument("count", nargs="?", type=int, default=1)
-    sample_parser.add_argument(
         "--split",
         choices=("train", "val", "test"),
         default=None,
@@ -178,8 +153,6 @@ def main(argv=None, prog=None):
         prepare()
     elif args.action == "metadata":
         metadata(args.split)
-    else:
-        sample(args.start, args.count, split=args.split)
 
 
 if __name__ == "__main__":

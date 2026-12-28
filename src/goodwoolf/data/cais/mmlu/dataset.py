@@ -22,13 +22,12 @@ The fetched splits are preserved: each is written to its own ``<split>.parquet``
 split and ``load_data()`` loads every split combined.
 
 Usage:
-    python -m goodwoolf.data.cais.mmlu.dataset [--fetch] [--prepare] [--split SPLIT] [--sample START COUNT]
+    python -m goodwoolf.data.cais.mmlu.dataset [--fetch] [--prepare] [--split SPLIT]
 """
 
 import sys
 import json
 import argparse
-from itertools import islice
 from pathlib import Path
 
 from goodwoolf.utils.converse import record_text, render_mc
@@ -120,10 +119,10 @@ def _split_paths(names):
     return paths
 
 
-def load_data(split=None):
+def load_data(split=None, raw=False):
     resolved = _resolve_requested_split(split)
     names = SPLITS if resolved is None else (resolved,)
-    return JsonDataset(_split_paths(names), _conversation)
+    return JsonDataset(_split_paths(names), None if raw else _conversation)
 
 
 def metadata(split=None):
@@ -148,16 +147,6 @@ def metadata(split=None):
         print(f"Format:          GoodWoolf conversation messages (SFT categorical)")
 
 
-def sample(start=0, count=1, split=None):
-    """Print COUNT samples starting at START, for one split or for every split."""
-    resolved = _resolve_requested_split(split)
-    for name in SPLITS if resolved is None else (resolved,):
-        records = islice(JsonDataset(_split_paths((name,)), _conversation), start, start + count)
-        print(f"Sample ({name}):")
-        for record in records:
-            print(json.dumps(record, ensure_ascii=False, indent=2))
-
-
 def main(argv=None, prog=None):
     parser = argparse.ArgumentParser(prog=prog, description="Prepare MMLU in GoodWoolf conversation format")
     actions = parser.add_subparsers(dest="action")
@@ -167,16 +156,6 @@ def main(argv=None, prog=None):
 
     metadata_parser = actions.add_parser("metadata", help="Print dataset statistics and splits.")
     metadata_parser.add_argument(
-        "--split",
-        choices=("train", "val", "test"),
-        default=None,
-        help="Split to inspect: train, val, test (default: all).",
-    )
-
-    sample_parser = actions.add_parser("sample", help="Print COUNT samples starting at START.")
-    sample_parser.add_argument("start", nargs="?", type=int, default=0)
-    sample_parser.add_argument("count", nargs="?", type=int, default=1)
-    sample_parser.add_argument(
         "--split",
         choices=("train", "val", "test"),
         default=None,
@@ -193,8 +172,6 @@ def main(argv=None, prog=None):
         prepare()
     elif args.action == "metadata":
         metadata(args.split)
-    else:
-        sample(args.start, args.count, split=args.split)
 
 
 if __name__ == "__main__":

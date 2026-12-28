@@ -78,7 +78,7 @@ def main(argv=None):
     print(f"Updated {yaml_path}", flush=True)
 
     if args.save_pretrained:
-        tokenizer.save_json(model_name)
+        tokenizer.save_pretrained(model_name)
         print(f"Saved HF tokenizer to {config_dir}", flush=True)
 
 if __name__ == "__main__":

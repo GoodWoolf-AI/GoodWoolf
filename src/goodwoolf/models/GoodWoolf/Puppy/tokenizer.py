@@ -291,7 +291,7 @@ class _Tokenizer:
             pickle.dump(self.enc, f)
         save_token_bytes(model_name, build_token_bytes(self, self.get_vocab_size()), as_json=False, as_binary=True)
 
-    def save_json(self, model_name):
+    def save_pretrained(self, model_name):
         from tokenizers import Regex, Tokenizer as HFTokenizer
         from tokenizers.decoders import ByteLevel as ByteLevelDecoder
         from tokenizers.models import BPE
@@ -414,9 +414,9 @@ class Tokenizer:
             return
         raise ValueError("Tokenizer backend does not support save_binary()")
 
-    def save_json(self, model_name):
+    def save_pretrained(self, model_name):
         backend = getattr(self, "tokenizer", None)
         if isinstance(backend, _Tokenizer):
-            backend.save_json(model_name)
+            backend.save_pretrained(model_name)
             return
-        raise ValueError("Tokenizer backend does not support save_json()")
+        raise ValueError("Tokenizer backend does not support save_pretrained()")

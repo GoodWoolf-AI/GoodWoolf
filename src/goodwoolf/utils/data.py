@@ -5,7 +5,9 @@ column; SFT and RL datasets store source rows and build conversations at load
 time. Tokenization happens at training time.
 """
 
+import json
 import random
+import shutil
 import sys
 from itertools import islice
 from pathlib import Path
@@ -14,10 +16,10 @@ import torch
 
 from goodwoolf.utils.converse import get_bos_token_id, render_conversation, render_prompt
 from goodwoolf.utils.models import DATASET_BASE
-from goodwoolf.utils.system import ensure_dir, import_file
+from goodwoolf.utils.system import dataset_path, ensure_dir, import_file
 
 
-def load_data(data_name, split=None):
+def load_data(data_name, split=None, raw=False):
     """Return the dataset exposed by ``data/<vendor>/<dataset>/dataset.py``."""
     module_path = DATASET_BASE / data_name / "dataset.py"
     if not module_path.exists():
@@ -25,10 +27,63 @@ def load_data(data_name, split=None):
 
     module_name = f"goodwoolf.data.{data_name.replace('/', '.')}.dataset"
     module = sys.modules.get(module_name) or import_file(str(module_path), module_name)
-    return module.load_data(split)
+    return module.load_data(split, raw=raw)
 
 
+def dataset_module(data_name):
+    """Return the dataset module at ``data/<vendor>/<dataset>/dataset.py``."""
+    module_path = DATASET_BASE / data_name / "dataset.py"
+    if not module_path.exists():
+        raise FileNotFoundError(f"Dataset module not found at {module_path}")
 
+    module_name = f"goodwoolf.data.{data_name.replace('/', '.')}.dataset"
+    return sys.modules.get(module_name) or import_file(str(module_path), module_name)
+
+
+def dataset_sample(data_name, start=0, count=1, split=None, seed=None, save_as=None):
+    """Print ``count`` dataset records starting at ``start`` like ``datasets.sample``.
+
+    ``start`` and ``count`` are record offsets, not parquet row ranges.
+    When ``seed`` is given the records are shuffled with ``ShuffledDataset``
+    before sampling.
+
+    When ``save_as`` (``<vendor>/<dataset>``) is given the sampled raw source
+    rows are written to ``<split>.parquet`` (or ``combined.parquet`` when
+    ``split`` is ``None``) instead of printed, and the source ``dataset.py`` is
+    copied there so it loads the new dataset.
+    """
+    if start < 0:
+        raise ValueError("start must be non-negative")
+    if count <= 0:
+        raise ValueError("count must be positive")
+
+    dataset = dataset_module(data_name).load_data(split, raw=save_as is not None)
+    if seed is not None:
+        dataset = ShuffledDataset(dataset, buffer_size=10_000, seed=seed)
+    records = islice(dataset, start, start + count)
+
+    if save_as is not None:
+        if "/" not in save_as:
+            raise ValueError(f"Invalid dataset name: {save_as}")
+
+        name = split if split is not None else "combined"
+        data_dir = ensure_dir(dataset_path(save_as))
+        written_count = write_dataset_parquet(data_dir / f"{name}.parquet", records)
+        print(f"Wrote {written_count:,} rows -> {data_dir / f'{name}.parquet'}", file=sys.stderr)
+
+        source = DATASET_BASE / data_name / "dataset.py"
+        destination = DATASET_BASE / save_as / "dataset.py"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+        print(f"Copied {source} -> {destination}", file=sys.stderr)
+        return
+
+    for record in records:
+        if isinstance(record, str):
+            print(record)
+            print()
+        else:
+            print(json.dumps(record, ensure_ascii=False, indent=2, default=str))
 
 
 def write_text_splits(data_dir, splits, column="text"):
@@ -203,6 +258,20 @@ def prepare_json_splits(data_dir, sources, splits, source_dirname="raw"):
         print(f"  Wrote {count:,} rows -> {data_dir / f'{split}.parquet'}", file=sys.stderr, flush=True)
 
 
+def write_dataset_parquet(path, dataset, column="text"):
+    """Write an iterable of records to ``path`` as parquet.
+
+    String records are stored in ``column`` as text rows; mappings are written
+    row-per-record with an inferred schema. Records are streamed to the writer.
+    """
+
+    def rows():
+        for record in dataset:
+            yield {column: record} if isinstance(record, str) else record
+
+    return write_parquet_rows(path, rows())
+
+
 class TextDataset:
     """Iterable dataset of text documents from parquet files."""
 
@@ -230,6 +299,9 @@ class JsonDataset:
 
     def records(self):
         for row in read_parquet_rows(self.files):
+            if self.conversation is None:
+                yield row
+                continue
             record = self.conversation(row)
             if record:
                 yield record
