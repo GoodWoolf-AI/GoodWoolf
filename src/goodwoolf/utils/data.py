@@ -304,10 +304,6 @@ class NTPDataLoader:
     def _bos_token_id(self):
         return get_bos_token_id(self.tokenizer)
 
-    @property
-    def done(self):
-        return self.exhausted and not self.doc_buffer
-
     def _next_text_from_epoch(self):
         try:
             text = next(self.iterator)
@@ -402,7 +398,7 @@ class NTPDataLoader:
         else:
             inputs = inputs.to(self.device)
             targets = targets.to(self.device)
-        return inputs, targets, docs_used, self.done
+        return inputs, targets, docs_used
 
     def next_batch(self, max_examples=None):
         return self._build_batch(max_examples=max_examples, mask_padding=True)
@@ -461,10 +457,6 @@ class SFTDataLoader:
         self.iterator = iter(dataset)
         self._finished = False
         self.buffer = []
-
-    @property
-    def done(self):
-        return self._finished and not self.buffer
 
     def _next_record(self):
         try:
@@ -553,7 +545,7 @@ class SFTDataLoader:
         for row_idx, content_len in enumerate(row_lengths):
             if content_len < self.row_capacity:
                 targets[row_idx, max(0, content_len - 1):] = -1
-        return inputs, targets, items_used, self.done
+        return inputs, targets, items_used
 
     def state_dict(self):
         return {
@@ -583,10 +575,6 @@ class RLDataLoader:
         self.record_index = 0
         self.iterator = iter(dataset)
         self._finished = False
-
-    @property
-    def done(self):
-        return self._finished
 
     def _next_record(self):
         if self._finished:

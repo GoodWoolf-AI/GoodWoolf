@@ -68,11 +68,9 @@ class Trainer:
 
         self.update_count = 0
         self.example_idx = 0
-        self.token_count = 0
         if ckpt is not None:
             self.update_count = ckpt.get("update_count", ckpt.get("step", 0))
             self.example_idx = ckpt.get("example_idx", 0)
-            self.token_count = ckpt.get("token_count", 0)
             self.epoch = ckpt.get("epoch", 0)
             if "loader_state" in ckpt:
                 self.train_loader.load_state_dict(ckpt["loader_state"])
@@ -156,19 +154,17 @@ class Trainer:
             group["lr"] = group["initial_lr"] * multiplier
         return multiplier
 
-    def tokens_exhausted(self):
-        tc = self.train_config
-        return tc.num_tokens is not None and self.token_count >= tc.num_tokens
 
     def progress(self):
         tc = self.train_config
-        if tc.num_tokens is not None:
-            return min(self.token_count / tc.num_tokens, 1.0)
         return min(self.epoch / tc.num_epochs, 1.0)
 
     def sample_rollout(self, update):
         tc = self.train_config
-        prompt_ids, answer = self.train_loader.next_batch()
+        batch = self.train_loader.next_batch()
+        if batch is None:
+            return None
+        prompt_ids, answer = batch
         new_tokens = generation_budget(self.model, len(prompt_ids), tc.max_new_tokens)
         example_idx = self.example_idx
         self.example_idx += 1
@@ -211,7 +207,10 @@ class Trainer:
         num_examples = 0
 
         for example_idx in range(tc.eval_examples):
-            tokens, answer = self.val_loader.next_batch()
+            batch = self.val_loader.next_batch()
+            if batch is None:
+                break
+            tokens, answer = batch
             new_tokens = generation_budget(self.model, len(tokens), tc.max_new_tokens)
             seed = (update * 1000003 + example_idx) & 0x7FFFFFFF
             sequences, _ = self.model.generate(
@@ -247,7 +246,7 @@ class Trainer:
             "model": self.model.state_dict(),
             "optimizer": self.optimizer.state_dict(),
             "update_count": self.update_count,
-            "token_count": self.token_count,
+
             "epoch": self.epoch,
             "example_idx": self.example_idx,
             "last_update": last_update,
@@ -263,8 +262,7 @@ class Trainer:
         tc = self.train_config
         t0 = time.time()
 
-        while self.epoch < tc.num_epochs and not self.tokens_exhausted():
-            self.train_loader = RLDataLoader(self.train_dataset, self.tokenizer)
+        while self.epoch < tc.num_epochs:
             update = self.update_count
             multiplier = self.apply_lr(self.progress())
             if tc.eval_every > 0 and update % tc.eval_every == 0:
@@ -272,9 +270,12 @@ class Trainer:
 
             rewards_list, sequence_lengths = [], []
             for _ in range(tc.logical_batch_size):
-                if self.train_loader.done:
-                    break
-                inputs_all, targets_all, rewards_all, sequences = self.sample_rollout(update)
+                rollout = self.sample_rollout(update)
+                if rollout is None:
+                    self.epoch += 1
+                    self.train_loader = RLDataLoader(self.train_dataset, self.tokenizer)
+                    continue
+                inputs_all, targets_all, rewards_all, sequences = rollout
                 self.model.train()
                 num_passes = (inputs_all.size(0) + tc.device_batch_size - 1) // tc.device_batch_size
                 for pass_idx in range(num_passes):
@@ -293,7 +294,6 @@ class Trainer:
                     loss.backward()
                 rewards_list.append(rewards_all.mean().item())
                 sequence_lengths.extend(len(sequence) for sequence in sequences)
-                self.token_count += int((targets_all >= 0).sum().item())
 
             if not rewards_list:
                 break
@@ -313,14 +313,8 @@ class Trainer:
                 )
             t0 = time.time()
 
-            if self.train_loader.done:
-                self.epoch += 1
-
-            done = self.epoch >= tc.num_epochs or self.tokens_exhausted()
-            if tc.save_every > 0 and ((update > 0 and update % tc.save_every == 0) or done):
-                self.save_checkpoint(last_update=done)
-            if done:
-                break
+            if tc.save_every > 0 and ((update > 0 and update % tc.save_every == 0) or self.epoch >= tc.num_epochs):
+                self.save_checkpoint(last_update=self.epoch >= tc.num_epochs)
 
 
 def main(argv=None):
@@ -339,7 +333,6 @@ def main(argv=None):
     parser.add_argument("--train-split", default="train")
     parser.add_argument("--val-split", default="test")
     parser.add_argument("--num-epochs", type=int, default=1)
-    parser.add_argument("--num-tokens", type=int, default=None)
     parser.add_argument("--logical-batch-size", type=int, default=16)
     parser.add_argument("--batch-size", "--device-batch-size", dest="device_batch_size", type=int, default=8)
     parser.add_argument("--num-samples", type=int, default=16)
@@ -361,8 +354,6 @@ def main(argv=None):
     args.model_name = default_model_name
     if args.num_epochs <= 0:
         parser.error("--num-epochs must be positive")
-    if args.num_tokens is not None and args.num_tokens <= 0:
-        parser.error("--num-tokens must be positive")
     if args.logical_batch_size <= 0:
         parser.error("--logical-batch-size must be positive")
     if args.device_batch_size <= 0:

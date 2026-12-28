@@ -85,7 +85,6 @@ class Trainer:
 
         self.update_count = ckpt.get("update_count", ckpt.get("iter_num", 0)) if ckpt is not None else 0
         self.examples_consumed = ckpt.get("examples_consumed", 0) if ckpt is not None else 0
-        self.token_count = ckpt.get("token_count", 0) if ckpt is not None else 0
         if ckpt is not None:
             self.epoch = ckpt.get("epoch", 0)
             if "loader_state" in ckpt:
@@ -162,14 +161,9 @@ class Trainer:
         coeff = 0.5 * (1.0 + math.cos(math.pi * decay_ratio))
         return tc.min_lr + coeff * (tc.learning_rate - tc.min_lr)
 
-    def tokens_exhausted(self):
-        tc = self.train_config
-        return tc.num_tokens is not None and self.token_count >= tc.num_tokens
 
     def progress(self):
         tc = self.train_config
-        if tc.num_tokens is not None:
-            return min(self.token_count / tc.num_tokens, 1.0)
         return min(self.epoch / tc.num_epochs, 1.0)
 
     def save_checkpoint(self, last_update=False):
@@ -178,7 +172,7 @@ class Trainer:
             "optimizer": self.optimizer.state_dict(),
             "update_count": self.update_count,
             "examples_consumed": self.examples_consumed,
-            "token_count": self.token_count,
+
             "epoch": self.epoch,
             "best_val_bpb": self.best_val_bpb,
             "last_update": last_update,
@@ -195,9 +189,8 @@ class Trainer:
         t0 = time.time()
         self.model.train()
 
-        while self.epoch < tc.num_epochs and not self.tokens_exhausted():
-            print(f"Starting epoch {self.epoch+1}, tokens {self.token_count}", file=sys.stderr)
-            self.train_loader = NTPDataLoader(self.train_dataset, **self.loader_kwargs)
+        while self.epoch < tc.num_epochs:
+            print(f"Starting epoch {self.epoch+1}", file=sys.stderr)
             progress = self.progress()
             lr = self.get_lr(progress) if tc.decay_lr else tc.learning_rate
             for pg in self.optimizer.param_groups:
@@ -217,60 +210,51 @@ class Trainer:
             pending_examples = 0
             micro_batches = 0
             loss_value = None
+
             while pending_examples < tc.logical_batch_size:
                 batch = self.train_loader.next_batch(max_examples=tc.logical_batch_size - pending_examples)
                 if batch is None:
-                    if micro_batches == 0:
-                        break
-                    raise RuntimeError("NTP data stream ended before the update boundary")
-                inputs, targets, docs_used, _ = batch
+                    self.epoch += 1
+                    self.train_loader = NTPDataLoader(self.train_dataset, **self.loader_kwargs)
+                    continue
+                inputs, targets, docs_used = batch
                 with self.ctx:
                     loss = self.model(input_ids=inputs, labels=targets, use_cache=False).loss
                 self.scaler.scale(loss).backward()
                 pending_examples += docs_used
                 self.examples_consumed += docs_used
-                self.token_count += int((targets >= 0).sum().item())
                 micro_batches += 1
                 loss_value = loss.detach()
-                if self.tokens_exhausted():
-                    break
-            if micro_batches == 0:
-                break
 
-            training.finish_gradient_update(
-                self.scaler,
-                self.optimizer,
-                self.model.parameters(),
-                tc.grad_clip,
-                micro_batches,
-            )
-            self.update_count += 1
-            update = self.update_count
-            if self.train_loader.done:
-                self.epoch += 1
-            finish = self.epoch >= tc.num_epochs or self.tokens_exhausted()
-
-            if finish and tc.eval_interval > 0:
-                metrics = self.evaluate()
-                print(
-                    f"update {update}: train bpb {metrics['train']:.4f}, val bpb {metrics['val']:.4f}",
-                    file=sys.stderr,
+            if micro_batches > 0:
+                training.finish_gradient_update(
+                    self.scaler,
+                    self.optimizer,
+                    self.model.parameters(),
+                    tc.grad_clip,
+                    micro_batches,
                 )
-                if tc.always_save_checkpoint or metrics["val"] < self.best_val_bpb:
-                    self.best_val_bpb = metrics["val"]
+                self.update_count += 1
+                update = self.update_count
 
             t1 = time.time()
-            if update % tc.log_interval == 0:
+            if micro_batches > 0 and update % tc.log_interval == 0:
                 print(
-                    f"update {update}: tokens {self.token_count}, loss {loss_value.item():.4f}, time {(t1 - t0):.2f}s",
+                    f"update {update}: loss {loss_value.item():.4f}, time {(t1 - t0):.2f}s",
                     file=sys.stderr,
                 )
             t0 = t1
 
-            if finish:
+        # post-training evaluation
+        if tc.eval_interval > 0:
+            metrics = self.evaluate()
+            print(
+                f"update {update}: train bpb {metrics['train']:.4f}, val bpb {metrics['val']:.4f}",
+                file=sys.stderr,
+            )
+            if tc.always_save_checkpoint or metrics["val"] < self.best_val_bpb:
+                self.best_val_bpb = metrics["val"]
                 self.save_checkpoint(last_update=True)
-                break
-
 
 def main(argv=None):
     default_model_name = model_name_from_path(__file__)
@@ -285,7 +269,6 @@ def main(argv=None):
         help="Dataset name (e.g. nvidia/climbmix)",
     )
     parser.add_argument("--num-epochs", type=int, default=1)
-    parser.add_argument("--num-tokens", type=int, default=None)
     parser.add_argument("--logical-batch-size", type=int, default=64)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--buffer-size", type=int, default=1000)
@@ -311,8 +294,6 @@ def main(argv=None):
     args.model_name = default_model_name
     if args.num_epochs <= 0:
         parser.error("--num-epochs must be positive")
-    if args.num_tokens is not None and args.num_tokens <= 0:
-        parser.error("--num-tokens must be positive")
     if args.logical_batch_size <= 0:
         parser.error("--logical-batch-size must be positive")
     if args.batch_size <= 0:

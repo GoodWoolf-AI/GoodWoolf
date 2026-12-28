@@ -78,7 +78,6 @@ class Trainer:
 
         self.examples_consumed = ckpt.get("examples_consumed", 0) if ckpt is not None else 0
         self.update_count = ckpt.get("update_count", ckpt.get("iter_num", 0)) if ckpt is not None else 0
-        self.token_count = ckpt.get("token_count", 0) if ckpt is not None else 0
         if ckpt is not None:
             self.epoch = ckpt.get("epoch", 0)
             if "loader_state" in ckpt:
@@ -189,14 +188,9 @@ class Trainer:
         self.model.train()
         return metrics
 
-    def tokens_exhausted(self):
-        tc = self.train_config
-        return tc.num_tokens is not None and self.token_count >= tc.num_tokens
 
     def progress(self):
         tc = self.train_config
-        if tc.num_tokens is not None:
-            return min(self.token_count / tc.num_tokens, 1.0)
         return min(self.epoch / tc.num_epochs, 1.0)
 
     def save_checkpoint(self, last_update=False):
@@ -205,7 +199,7 @@ class Trainer:
             "optimizer": self.optimizer.state_dict(),
             "update_count": self.update_count,
             "examples_consumed": self.examples_consumed,
-            "token_count": self.token_count,
+
             "epoch": self.epoch,
             "best_val_bpb": self.best_val_bpb,
             "last_update": last_update,
@@ -222,8 +216,8 @@ class Trainer:
         t0 = time.time()
         self.model.train()
 
-        while self.epoch < tc.num_epochs and not self.tokens_exhausted():
-            self.train_loader = SFTDataLoader(self.train_dataset, **self.source_kwargs)
+        while self.epoch < tc.num_epochs:
+            update = self.update_count
             progress = self.progress()
             multiplier = self.get_lr_multiplier(progress)
             for group in self.optimizer.param_groups:
@@ -235,40 +229,30 @@ class Trainer:
             while pending_examples < tc.logical_batch_size:
                 batch = self.train_loader.next_batch(max_examples=tc.logical_batch_size - pending_examples)
                 if batch is None:
-                    if micro_batches == 0:
-                        break
-                    raise RuntimeError("SFT data stream ended before the update boundary")
-                inputs, targets, items_used, _ = batch
+                    self.epoch += 1
+                    self.train_loader = SFTDataLoader(self.train_dataset, **self.source_kwargs)
+                    continue
+                inputs, targets, items_used = batch
                 with self.ctx:
                     loss = self.model(input_ids=inputs, labels=targets).loss
                 self.scaler.scale(loss).backward()
                 pending_examples += items_used
                 self.examples_consumed += items_used
-                self.token_count += int((targets >= 0).sum().item())
                 micro_batches += 1
                 loss_value = loss.detach()
-                if self.tokens_exhausted():
-                    break
-            if tc.num_tokens is None and micro_batches > 0 and pending_examples != tc.logical_batch_size:
-                raise RuntimeError("SFT update consumed the wrong number of examples")
-            if micro_batches == 0:
-                break
-
-            training.finish_gradient_update(
-                self.scaler,
-                self.optimizer,
-                self.model.parameters(),
-                tc.grad_clip,
-                micro_batches,
-            )
-            self.update_count += 1
-            update = self.update_count
-            if self.train_loader.done:
-                self.epoch += 1
+            if micro_batches > 0:
+                training.finish_gradient_update(
+                    self.scaler,
+                    self.optimizer,
+                    self.model.parameters(),
+                    tc.grad_clip,
+                    micro_batches * tc.logical_batch_size / pending_examples,
+                )
+                self.update_count += 1
+                update = self.update_count
             epoch = self.epoch
-            finish = self.epoch >= tc.num_epochs or self.tokens_exhausted()
 
-            if finish or (tc.eval_interval > 0 and update % tc.eval_interval == 0):
+            if self.epoch >= tc.num_epochs or (tc.eval_interval > 0 and update % tc.eval_interval == 0):
                 metrics = self.evaluate()
                 val_bpb = metrics["val/bpb"]
                 print(
@@ -277,10 +261,10 @@ class Trainer:
                 )
                 if val_bpb < self.best_val_bpb:
                     self.best_val_bpb = val_bpb
-                    self.save_checkpoint(finish)
+                    self.save_checkpoint(self.epoch >= tc.num_epochs)
 
             t1 = time.time()
-            if update % tc.log_interval == 0:
+            if micro_batches > 0 and update % tc.log_interval == 0:
                 print(
                     f"update {update}: loss {loss_value.item():.4f}, "
                     f"lr scale {multiplier:.4f}, time {(t1 - t0) * 1000:.2f}ms",
@@ -288,10 +272,8 @@ class Trainer:
                 )
             t0 = t1
 
-            if finish:
-                self.save_checkpoint(last_update=True)
-                break
 
+        self.save_checkpoint(last_update=True)
 
 def main(argv=None):
     default_model_name = model_name_from_path(__file__)
@@ -305,7 +287,6 @@ def main(argv=None):
     parser.add_argument("--train-split", default="train")
     parser.add_argument("--val-split", default="test")
     parser.add_argument("--num-epochs", type=int, default=1)
-    parser.add_argument("--num-tokens", type=int, default=None)
     parser.add_argument("--logical-batch-size", type=int, default=64)
     parser.add_argument("--max-seq-len", type=int, default=None)
     parser.add_argument("--batch-size", "--device-batch-size", dest="batch_size", type=int, default=8)
@@ -328,8 +309,6 @@ def main(argv=None):
     args.model_name = default_model_name
     if args.num_epochs <= 0:
         parser.error("--num-epochs must be positive")
-    if args.num_tokens is not None and args.num_tokens <= 0:
-        parser.error("--num-tokens must be positive")
     if args.logical_batch_size <= 0:
         parser.error("--logical-batch-size must be positive")
     if args.batch_size <= 0:
