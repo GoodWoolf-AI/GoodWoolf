@@ -1,6 +1,6 @@
 export PATH := $(HOME)/.local/bin:$(PATH)
 
-VERSION  = $(shell sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+VERSION  = $(shell uv version --short)
 TAG      = v$(VERSION)
 ARTIFACT = goodwoolf-$(TAG).zip
 REPO 	?= $(shell git remote get-url origin | sed -E 's#^(git@|ssh://git@|https://)[^:/]+[:/]##; s#\.git$$##')
