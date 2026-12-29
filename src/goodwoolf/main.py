@@ -321,7 +321,7 @@ def build_parser():
         required=True,
         type=str.upper,
         choices=gw_ledger.LEDGER_OPERATORS,
-        help="Stage-code operator: RND, NTP, SFT, RL, or AGG.",
+        help="Stage-code operator: RND, NTP, SFT, RL, or MRG.",
     )
     ledger_create.add_argument(
         "--inputs",
@@ -352,7 +352,7 @@ def build_parser():
         required=True,
         type=str.upper,
         choices=gw_ledger.LEDGER_OPERATORS,
-        help="Stage-code operator: RND, NTP, SFT, RL, or AGG.",
+        help="Stage-code operator: RND, NTP, SFT, RL, or MRG.",
     )
     push.add_argument(
         "--inputs",

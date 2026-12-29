@@ -23,21 +23,21 @@ LEDGER_ENTRY = {
     "url": None,
     "weights": [],
     "inputs": [],
-    "stage": None
+    "operator": None
 }
 
 OP_RND = "RND"  # Randomized
 OP_NTP = "NTP"  # Next Token Prediction
 OP_SFT = "SFT"  # Supervised Fine-Tuning
 OP_RL  = "RL"   # Reinforcement Learning
-OP_AGG = "AGG"  # Aggregation
+OP_MRG = "MRG"  # Merge
 
 LEDGER_OPERATORS = [
     OP_RND,
     OP_NTP,
     OP_SFT,
     OP_RL,
-    OP_AGG,
+    OP_MRG,
 ]
 
 LEDGER_REPO_ID = "GoodWoolf/Training-Ledger"
@@ -194,7 +194,7 @@ def check_entry(model_name):
         raise Exception(f"Operator {op} requires no inputs in {ledger_file}.")
     if op in (OP_NTP, OP_SFT, OP_RL) and len(inputs) != 1:
         raise Exception(f"Operator {op} requires a single input in {ledger_file}.")
-    if op == OP_AGG and len(inputs) < 2:
+    if op == OP_MRG and len(inputs) < 2:
         raise Exception(f"Operator {op} requires at least two inputs in {ledger_file}.")
 
     # check input references
@@ -220,7 +220,7 @@ def pull_model(model_name, model_id=None):
     with open(ledger_file, "r") as f:
         entries = json.load(f)
 
-    entry = find_entry(entries, id=model_id, ops=[OP_RND, OP_AGG])
+    entry = find_entry(entries, id=model_id, ops=[OP_RND, OP_MRG])
     if not entry:
         raise Exception(f"Model hash not found in the ledger.")
 
