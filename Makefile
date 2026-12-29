@@ -221,11 +221,16 @@ release: check-gh check-version check-release
 	(cd dist && zip -rq ../$(ARTIFACT) .)
 	@git rev-parse -q --verify "refs/tags/$(TAG)" >/dev/null || git tag $(TAG)
 	git push origin HEAD $(TAG)
-	gh release create $(TAG) $(ARTIFACT) \
-		--repo $(REPO) \
-		--verify-tag \
-		--title "$(TAG)" \
-		--notes-file RELEASE.md
+	@if gh release view $(TAG) --repo $(REPO) >/dev/null 2>&1; then \
+		gh release upload $(TAG) $(ARTIFACT) --repo $(REPO) --clobber; \
+		gh release edit $(TAG) --repo $(REPO) --title "$(TAG)" --notes-file RELEASE.md; \
+	else \
+		gh release create $(TAG) $(ARTIFACT) \
+			--repo $(REPO) \
+			--verify-tag \
+			--title "$(TAG)" \
+			--notes-file RELEASE.md; \
+	fi
 
 .PHONY: clean
 clean:
