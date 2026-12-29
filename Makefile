@@ -194,6 +194,10 @@ delete-branch:
 	-git branch -d $(BRANCH)
 	git push origin --delete $(BRANCH)
 
+.PHONY: tick-version
+tick-version:
+	uv version --bump patch
+
 .PHONY: check-version
 check-version:
 	@test -n "$(VERSION)" || { echo "Could not read version from pyproject.toml."; exit 1; }
