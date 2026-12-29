@@ -210,10 +210,12 @@ def generation_budget(model, prompt_len, requested):
 
 
 @torch.inference_mode()
-def generate(model_name, load_path, prompt, max_tokens):
+def generate(model_name, prompt, max_tokens):
     """Generate text from a prompt using the model."""
     from goodwoolf.utils.models import load_config, load_model
+    from goodwoolf.utils.system import model_path
 
+    load_path = model_path(model_name)
     configs = load_config(model_name)
     model = load_model(model_name, load_path)
     model.eval()
@@ -223,6 +225,7 @@ def generate(model_name, load_path, prompt, max_tokens):
     model = model.to(device)
 
     prompt_ids = render_prompt(tokenizer, [{"role": "user", "content": prompt}])
+    print("Input tokens:", len(prompt_ids))
     if not prompt_ids:
         raise ValueError("Prompt rendered to an empty token sequence")
     new_tokens = generation_budget(model, len(prompt_ids), max_tokens)
@@ -235,6 +238,7 @@ def generate(model_name, load_path, prompt, max_tokens):
         top_k=50,
         do_sample=True,
     )
+    print("Output tokens:", len(sequences[0][len(prompt_ids):]))
     return tokenizer.decode(sequences[0][len(prompt_ids):], skip_special_tokens=True)
 
 

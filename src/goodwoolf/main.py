@@ -165,8 +165,10 @@ def _model_weights(args):
 # RUN
 # ============================================================
 def _run(args):
-    load_path = args.load_path or model_path(args.model_name)
-    response = gw_converse.generate(args.model_name, load_path, args.prompt, args.max_tokens)
+    prompt = args.prompt
+    if args.file_path:
+        prompt = Path(prompt).read_text()
+    response = gw_converse.generate(args.model_name, prompt, args.max_tokens)
     print(f"Output:\n{response}")
 
 
@@ -415,8 +417,8 @@ def build_parser():
     # RUN
     run = commands.add_parser("run", help="Run a model to generate text from stdin prompt.")
     run.add_argument("model_name", help="Model name in format <vendor>/<model>.")
-    run.add_argument("--load-path", metavar="PATH", help="Load weights from safetensors or checkpoint.")
     run.add_argument("--prompt", metavar="PROMPT", default="", help="Model input prompt.")
+    run.add_argument("--file-path", action="store_true", default=False, help="Treat --prompt as a file path and read the prompt from it.")
     run.add_argument("--max-tokens", metavar="TOKENS", type=int, default=100, help="Max number of tokens to generate.")
     run.set_defaults(func=_run)
 
