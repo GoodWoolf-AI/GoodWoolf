@@ -9,6 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from transformers import AutoTokenizer
+from transformers.tokenization_utils_base import VERY_LARGE_INTEGER
 from goodwoolf.utils.system import tokenizer_path
 from goodwoolf.utils.models import config_path
 
@@ -122,7 +123,27 @@ def _bytes_to_key(token_bytes):
     return "".join(encoder[b] for b in token_bytes)
 
 
-class _Tokenizer:
+def _reconstruct_merge(token_bytes, mergeable_ranks):
+    parts = [bytes([byte]) for byte in token_bytes]
+    last_pair = None
+    while len(parts) > 1:
+        best = None
+        for i in range(len(parts) - 1):
+            merged = parts[i] + parts[i + 1]
+            rank = mergeable_ranks.get(merged)
+            if rank is not None and (best is None or rank < best[0]):
+                best = (rank, i, parts[i], parts[i + 1])
+        if best is None:
+            break
+        _, i, left, right = best
+        last_pair = (left, right)
+        parts[i:i + 2] = [left + right]
+    if parts != [token_bytes]:
+        raise ValueError(f"Could not reconstruct BPE merge for token: {token_bytes!r}")
+    return last_pair
+
+
+class PuppyTokenizer:
     def __init__(self, model_name):
         path = Path(tokenizer_path(model_name)) / "tokenizer.pkl"
         if not path.exists():
@@ -170,11 +191,39 @@ class _Tokenizer:
         return cls.from_encoding(enc)
 
     @classmethod
-    def from_directory(cls, model_name):
+    def from_binary(cls, model_name):
         path = Path(tokenizer_path(model_name)) / "tokenizer.pkl"
         with open(path, "rb") as f:
             enc = pickle.load(f)
         return cls.from_encoding(enc)
+
+    @classmethod
+    def from_pretrained(cls, model_name):
+        import tiktoken
+
+        config_dir = Path(config_path(model_name))
+        tokenizer_data = json.loads((config_dir / "tokenizer.json").read_text(encoding="utf-8"))
+        tokenizer_config = json.loads((config_dir / "tokenizer_config.json").read_text(encoding="utf-8"))
+        inverse_bytes = {v: k for k, v in _bytes_to_unicode().items()}
+        mergeable_ranks = {
+            bytes(inverse_bytes[ch] for ch in token): token_id
+            for token, token_id in tokenizer_data["model"]["vocab"].items()
+        }
+        special_tokens = {
+            tok["content"]: tok["id"]
+            for tok in tokenizer_data.get("added_tokens", [])
+            if tok.get("special")
+        }
+        pat_str = tokenizer_data["pre_tokenizer"]["pretokenizers"][0]["pattern"]["Regex"]
+        enc = tiktoken.Encoding(
+            name="puppy_pretrained",
+            pat_str=pat_str,
+            mergeable_ranks=mergeable_ranks,
+            special_tokens=special_tokens,
+        )
+        tokenizer = cls.from_encoding(enc)
+        tokenizer.chat_template = tokenizer_config.get("chat_template") or _load_chat_template()
+        return tokenizer
 
     def get_vocab_size(self):
         return self.enc.n_vocab
@@ -252,13 +301,13 @@ class _Tokenizer:
             append_id = append if isinstance(append, int) else self.encode_special(append)
 
         if isinstance(text, str):
-            ids = self.enc.encode_ordinary(text)
+            ids = self.enc.encode(text, allowed_special="all")
             if prepend is not None:
                 ids.insert(0, prepend_id)
             if append is not None:
                 ids.append(append_id)
         elif isinstance(text, list):
-            ids = self.enc.encode_ordinary_batch(text, num_threads=num_threads)
+            ids = self.enc.encode_batch(text, allowed_special="all", num_threads=num_threads)
             if prepend is not None:
                 for ids_row in ids:
                     ids_row.insert(0, prepend_id)
@@ -310,16 +359,8 @@ class _Tokenizer:
         for token_bytes, _token_id in sorted(mergeable_ranks.items(), key=lambda item: item[1]):
             if len(token_bytes) < 2:
                 continue
-            pair = None
-            for i in range(1, len(token_bytes)):
-                left = token_bytes[:i]
-                right = token_bytes[i:]
-                if left in mergeable_ranks and right in mergeable_ranks:
-                    pair = (_bytes_to_key(left), _bytes_to_key(right))
-                    break
-            if pair is None:
-                raise ValueError(f"Could not reconstruct BPE merge for token: {token_bytes!r}")
-            merges.append(pair)
+            left, right = _reconstruct_merge(token_bytes, mergeable_ranks)
+            merges.append((_bytes_to_key(left), _bytes_to_key(right)))
 
         hf_tokenizer = HFTokenizer(BPE(vocab=vocab, merges=merges, dropout=None, unk_token=None, continuing_subword_prefix="", end_of_word_suffix="", fuse_unk=False))
         hf_tokenizer.pre_tokenizer = Sequence([
@@ -353,7 +394,7 @@ class _Tokenizer:
             "eos_token": "<|bos|>",
             "pad_token": "<|bos|>",
             "clean_up_tokenization_spaces": False,
-            "model_max_length": 1000000000000000019884624838656,
+            "model_max_length": VERY_LARGE_INTEGER,
             "tokenizer_class": "PreTrainedTokenizerFast",
             "chat_template": template,
         }
@@ -372,7 +413,7 @@ class Tokenizer:
             self.tokenizer = AutoTokenizer.from_pretrained(config_dir, local_files_only=True)
             print(f"Loaded json tokenizer form config")
         except Exception:
-            self.tokenizer = _Tokenizer.from_directory(model_name)
+            self.tokenizer = PuppyTokenizer.from_binary(model_name)
             print(f"Loaded binary tokenizer form model")
 
     def __getattr__(self, name):
@@ -388,35 +429,35 @@ class Tokenizer:
 
     @classmethod
     def train_from_iterator(cls, text_iterator, vocab_size):
-        backend = _Tokenizer.train_from_iterator(text_iterator, vocab_size)
+        backend = PuppyTokenizer.train_from_iterator(text_iterator, vocab_size)
         tokenizer = cls.__new__(cls)
         tokenizer.tokenizer = backend
         return tokenizer
 
     @classmethod
-    def from_directory(cls, model_name):
-        backend = _Tokenizer.from_directory(model_name)
+    def from_binary(cls, model_name):
+        backend = PuppyTokenizer.from_binary(model_name)
         tokenizer = cls.__new__(cls)
         tokenizer.tokenizer = backend
         return tokenizer
 
     @classmethod
     def from_encoding(cls, enc):
-        backend = _Tokenizer.from_encoding(enc)
+        backend = PuppyTokenizer.from_encoding(enc)
         tokenizer = cls.__new__(cls)
         tokenizer.tokenizer = backend
         return tokenizer
 
     def save_binary(self, model_name):
         backend = getattr(self, "tokenizer", None)
-        if isinstance(backend, _Tokenizer):
+        if isinstance(backend, PuppyTokenizer):
             backend.save_binary(model_name)
             return
         raise ValueError("Tokenizer backend does not support save_binary()")
 
     def save_pretrained(self, model_name):
         backend = getattr(self, "tokenizer", None)
-        if isinstance(backend, _Tokenizer):
+        if isinstance(backend, PuppyTokenizer):
             backend.save_pretrained(model_name)
             return
         raise ValueError("Tokenizer backend does not support save_pretrained()")

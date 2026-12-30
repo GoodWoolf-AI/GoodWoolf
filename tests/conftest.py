@@ -1,6 +1,6 @@
 import pytest
 
-from goodwoolf.models.GoodWoolf.Puppy.tokenizer import _Tokenizer
+from goodwoolf.models.GoodWoolf.Puppy.tokenizer import PuppyTokenizer
 
 _CORPUS = [
     "hello world " * 40,
@@ -14,4 +14,4 @@ _CORPUS = [
 
 @pytest.fixture(scope="session")
 def puppy_tokenizer():
-    return _Tokenizer.train_from_iterator(iter(_CORPUS), 320)
+    return PuppyTokenizer.train_from_iterator(iter(_CORPUS), 320)

@@ -36,7 +36,7 @@ MESSAGES = [
 
 def test_hf_fallback_byte_parity(puppy_tokenizer, tmp_path):
     puppy_tokenizer.save_pretrained(tmp_path)
-    hf = AutoTokenizer.from_pretrained(tmp_path, local_files_only=True)
+    hf = AutoTokenizer.from_pretrained(tmp_path / "config", local_files_only=True)
 
     fallback = puppy_tokenizer.apply_chat_template(
         MESSAGES,
