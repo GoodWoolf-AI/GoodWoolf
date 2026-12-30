@@ -410,54 +410,57 @@ class Tokenizer:
     def __init__(self, model_name):
         try:
             config_dir = config_path(model_name)
-            self.tokenizer = AutoTokenizer.from_pretrained(config_dir, local_files_only=True)
+            self.backend = AutoTokenizer.from_pretrained(config_dir, local_files_only=True)
             print(f"Loaded json tokenizer form config")
         except Exception:
-            self.tokenizer = PuppyTokenizer.from_binary(model_name)
+            self.backend = PuppyTokenizer.from_binary(model_name)
             print(f"Loaded binary tokenizer form model")
 
     def __getattr__(self, name):
-        if name == "tokenizer":
+        if name == "backend":
             raise AttributeError(name)
-        return getattr(self.tokenizer, name)
+        return getattr(self.backend, name)
 
     def __call__(self, *args, **kwargs):
-        return self.tokenizer(*args, **kwargs)
+        return self.backend(*args, **kwargs)
 
     def __len__(self):
-        return len(self.tokenizer)
+        return len(self.backend)
+
+    def encode_special(self, text):
+        if isinstance(self.backend, PuppyTokenizer):
+            return self.backend.encode_special(text)
+        special_tokens = {tok.content for tok in self.backend.added_tokens_decoder.values() if tok.special}
+        if text not in special_tokens:
+            raise ValueError(f"Unknown special token: {text}")
+        return self.backend.convert_tokens_to_ids(text)
 
     @classmethod
     def train_from_iterator(cls, text_iterator, vocab_size):
-        backend = PuppyTokenizer.train_from_iterator(text_iterator, vocab_size)
         tokenizer = cls.__new__(cls)
-        tokenizer.tokenizer = backend
+        tokenizer.backend = PuppyTokenizer.train_from_iterator(text_iterator, vocab_size)
         return tokenizer
 
     @classmethod
     def from_binary(cls, model_name):
-        backend = PuppyTokenizer.from_binary(model_name)
         tokenizer = cls.__new__(cls)
-        tokenizer.tokenizer = backend
+        tokenizer.backend = PuppyTokenizer.from_binary(model_name)
         return tokenizer
 
     @classmethod
     def from_encoding(cls, enc):
-        backend = PuppyTokenizer.from_encoding(enc)
         tokenizer = cls.__new__(cls)
-        tokenizer.tokenizer = backend
+        tokenizer.backend = PuppyTokenizer.from_encoding(enc)
         return tokenizer
 
     def save_binary(self, model_name):
-        backend = getattr(self, "tokenizer", None)
-        if isinstance(backend, PuppyTokenizer):
-            backend.save_binary(model_name)
+        if isinstance(self.backend, PuppyTokenizer):
+            self.backend.save_binary(model_name)
             return
         raise ValueError("Tokenizer backend does not support save_binary()")
 
     def save_pretrained(self, model_name):
-        backend = getattr(self, "tokenizer", None)
-        if isinstance(backend, PuppyTokenizer):
-            backend.save_pretrained(model_name)
+        if isinstance(self.backend, PuppyTokenizer):
+            self.backend.save_pretrained(model_name)
             return
         raise ValueError("Tokenizer backend does not support save_pretrained()")
