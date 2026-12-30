@@ -10,7 +10,12 @@ import torch
 
 from goodwoolf.utils import training
 from goodwoolf.utils.converse import generation_budget
-from goodwoolf.utils.data import RLDataLoader, load_data
+from goodwoolf.utils.data import (
+    SPLIT_TRAIN,
+    SPLIT_VAL,
+    load_data,
+    RLDataLoader,
+)
 from goodwoolf.utils.models import load_config, load_model, model_name_from_path
 from goodwoolf.utils.system import model_path
 
@@ -330,8 +335,8 @@ def main(argv=None):
         default="openai/gsm8k",
         help="Dataset with answer records (e.g. openai/gsm8k)",
     )
-    parser.add_argument("--train-split", default="train")
-    parser.add_argument("--val-split", default="test")
+    parser.add_argument("--train-split", default=SPLIT_TRAIN)
+    parser.add_argument("--val-split", default=SPLIT_VAL)
     parser.add_argument("--num-epochs", type=int, default=1)
     parser.add_argument("--logical-batch-size", type=int, default=16)
     parser.add_argument("--batch-size", "--device-batch-size", dest="device_batch_size", type=int, default=8)

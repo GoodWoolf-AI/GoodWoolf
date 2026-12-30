@@ -6,7 +6,12 @@ import time
 import torch
 
 from goodwoolf.utils import training
-from goodwoolf.utils.data import NTPDataLoader, load_data
+from goodwoolf.utils.data import (
+    SPLIT_TRAIN,
+    SPLIT_VAL,
+    load_data,
+    NTPDataLoader,
+)
 from goodwoolf.utils.models import load_config, model_name_from_path
 from goodwoolf.utils.system import model_path
 from goodwoolf.utils.training import (
@@ -37,8 +42,8 @@ class Trainer:
 
         self.block_size = int(model_config.max_position_embeddings)
         self.token_bytes = training.load_token_bytes(train_config.model_name, self.device)
-        train_dataset = load_data(train_config.data_name, split="train")
-        val_dataset = load_data(train_config.data_name, split="val")
+        train_dataset = load_data(train_config.data_name, split=SPLIT_TRAIN)
+        val_dataset = load_data(train_config.data_name, split=SPLIT_VAL)
         if len(train_dataset) == 0 or len(val_dataset) == 0:
             raise ValueError(f"Dataset {train_config.data_name} is missing train/val documents")
         self.train_dataset = train_dataset
@@ -88,7 +93,7 @@ class Trainer:
     def evaluate(self):
         self.model.eval()
         results = {}
-        for split, dataset in (("train", self.train_dataset), ("val", self.val_dataset)):
+        for split, dataset in ((SPLIT_TRAIN, self.train_dataset), (SPLIT_VAL, self.val_dataset)):
             loader = NTPDataLoader(dataset, **self.loader_kwargs)
 
             def batches(source=loader):
@@ -147,8 +152,8 @@ class Trainer:
                     f"update {update}: train bpb {metrics['train']:.4f}, val bpb {metrics['val']:.4f}",
                     file=sys.stderr,
                 )
-                if tc.always_save_checkpoint or metrics["val"] < self.best_val_bpb:
-                    self.best_val_bpb = metrics["val"]
+                if tc.always_save_checkpoint or metrics[SPLIT_VAL] < self.best_val_bpb:
+                    self.best_val_bpb = metrics[SPLIT_VAL]
                     self.save_checkpoint(False)
 
             pending_examples = 0
@@ -192,8 +197,8 @@ class Trainer:
                 f"update {update}: train bpb {metrics['train']:.4f}, val bpb {metrics['val']:.4f}",
                 file=sys.stderr,
             )
-            if tc.always_save_checkpoint or metrics["val"] < self.best_val_bpb:
-                self.best_val_bpb = metrics["val"]
+            if tc.always_save_checkpoint or metrics[SPLIT_VAL] < self.best_val_bpb:
+                self.best_val_bpb = metrics[SPLIT_VAL]
                 self.save_checkpoint(last_update=True)
 
 def main(argv=None):

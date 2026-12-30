@@ -6,7 +6,12 @@ import time
 import torch
 
 from goodwoolf.utils import training
-from goodwoolf.utils.data import SFTDataLoader, load_data
+from goodwoolf.utils.data import (
+    SPLIT_TRAIN,
+    SPLIT_VAL,
+    load_data,
+    SFTDataLoader,
+)
 from goodwoolf.utils.models import load_config, model_name_from_path
 from goodwoolf.utils.system import model_path
 from goodwoolf.utils.training import (
@@ -188,8 +193,8 @@ def main(argv=None):
     parser.add_argument("--load-model", default=default_model_path)
     parser.add_argument("--checkpoint-path", default=f"{default_model_path}/chpt_sft.pt")
     parser.add_argument("--data-name", default="HuggingFaceTB/smoltalk")
-    parser.add_argument("--train-split", default="train")
-    parser.add_argument("--val-split", default="test")
+    parser.add_argument("--train-split", default=SPLIT_TRAIN)
+    parser.add_argument("--val-split", default=SPLIT_VAL)
     parser.add_argument("--num-epochs", type=int, default=1)
     parser.add_argument("--logical-batch-size", type=int, default=64)
     parser.add_argument("--batch-size", "--device-batch-size", dest="batch_size", type=int, default=8)

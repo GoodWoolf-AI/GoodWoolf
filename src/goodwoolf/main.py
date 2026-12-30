@@ -227,10 +227,7 @@ def _dataset_prepare(args):
 # ============================================================
 def _dataset_metadata(args):
     module = _dataset_module(args)
-    split = args.split
-    if split is not None and split not in module.SPLITS:
-        _error(f"Invalid split: {split}")
-    module.metadata(split)
+    module.metadata(args.split)
 
 
 # ============================================================

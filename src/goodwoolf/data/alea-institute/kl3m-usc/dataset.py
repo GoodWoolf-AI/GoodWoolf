@@ -19,13 +19,15 @@ import argparse
 from pathlib import Path
 
 from goodwoolf.utils.data import (
+    SPLIT_TRAIN,
+    SPLIT_VAL,
     TextDataset,
     count_parquet_rows,
-    split_source_texts,
+    prepare_text_splits,
+    resolve_split_name,
     text_metadata,
-    write_text_splits,
 )
-from goodwoolf.utils.system import dataset_path, ensure_dir
+from goodwoolf.utils.system import dataset_path
 
 DATASET_NAME = "alea-institute/kl3m-data-usc"
 TOKENIZER_NAME = "alea-institute/kl3m-004-128k-cased"
@@ -33,8 +35,13 @@ DATA_NAME = "/".join(Path(__file__).parent.parts[-2:])
 SOURCE_DIRNAME = "raw"
 SOURCE_DIR = "data"
 SOURCE_PATTERN = "train-*.parquet"
-SPLITS = ("train", "test")
 TRAIN_RATIO = 0.8
+
+SPLITS_MAP = {
+    SPLIT_TRAIN: {"source": "train", "index": 0.0, "size": TRAIN_RATIO},
+    SPLIT_VAL: {"source": "train", "index": TRAIN_RATIO, "size": 1.0 - TRAIN_RATIO},
+}
+SPLITS = tuple(SPLITS_MAP)
 
 
 def _source_paths(source_dir):
@@ -75,35 +82,15 @@ def _texts(paths):
 
 
 def prepare():
-    """Decode KL3M tokens into train.parquet and test.parquet."""
-    data_dir = ensure_dir(dataset_path(DATA_NAME))
-    source_dir = data_dir / SOURCE_DIRNAME
-    raw_paths = _source_paths(source_dir)
-    if not raw_paths:
-        raise FileNotFoundError(f"No {SOURCE_PATTERN} in {source_dir / SOURCE_DIR}; run with --fetch first")
-
-    train_texts, test_texts = split_source_texts(
-        raw_paths, _texts, count_parquet_rows, TRAIN_RATIO
-    )
-    write_text_splits(data_dir, dict(zip(SPLITS, (train_texts, test_texts))))
+    """Decode KL3M tokens into one ``<split>.parquet`` per ``SPLITS_MAP`` target."""
+    data_dir = dataset_path(DATA_NAME)
+    source_dir = Path(data_dir) / SOURCE_DIRNAME
+    source_paths = {"train": _source_paths(source_dir)}
+    prepare_text_splits(data_dir, source_paths, SPLITS_MAP, _texts, count_parquet_rows)
 
 
 def _resolve_requested_split(split):
-    if split is None:
-        return None
-    if split not in ("train", "val", "test"):
-        raise ValueError(f"Unknown split: {split!r} (expected 'train', 'val', 'test', or None)")
-    if len(SPLITS) == 2:
-        mapping = {"train": SPLITS[0], "val": SPLITS[1]}
-    elif len(SPLITS) == 3:
-        mapping = {"train": SPLITS[0], "val": SPLITS[1], "test": SPLITS[2]}
-    elif len(SPLITS) == 1:
-        mapping = {"train": SPLITS[0]}
-    else:
-        raise ValueError(f"No split mapping defined for {len(SPLITS)} splits: {SPLITS}")
-    if split not in mapping:
-        raise ValueError(f"Requested split {split!r} is not available for this dataset (splits: {', '.join(SPLITS)})")
-    return mapping[split]
+    return resolve_split_name(split, SPLITS)
 
 
 def load_data(split=None, raw=False):

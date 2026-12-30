@@ -20,6 +20,12 @@ from goodwoolf.utils.converse import (
 from goodwoolf.utils.models import DATASET_BASE
 from goodwoolf.utils.system import dataset_path, ensure_dir, import_file
 
+SPLIT_TRAIN = "train"
+SPLIT_VAL = "val"
+SPLIT_TEST = "test"
+
+TRAIN_RATIO = 0.8
+
 
 def load_data(data_name, split=None, raw=False):
     """Return the dataset exposed by ``data/<vendor>/<dataset>/dataset.py``."""
@@ -116,6 +122,27 @@ def write_text_splits(data_dir, splits, column="text"):
     return paths
 
 
+def split_bounds(spec, total):
+    """Return the (start, stop) row indices for one ``SPLITS_MAP`` entry."""
+    index = spec.get("index", 0.0)
+    size = spec.get("size", 1.0)
+    start = int(index * total)
+    stop = int((index + size) * total)
+    return max(0, start), min(total, stop)
+
+
+def resolve_split_name(split, splits):
+    """Return the output split name for a requested split, or None."""
+    if split is None:
+        return None
+    if split not in splits:
+        raise ValueError(
+            f"Requested split {split!r} is not available for this dataset "
+            f"(splits: {', '.join(splits)})"
+        )
+    return split
+
+
 def text_metadata(files, column="text"):
     """Print character statistics for each split."""
     print("Splits:")
@@ -173,29 +200,6 @@ def count_lines(paths):
     return total
 
 
-def split_source_texts(paths, reader, count, train_ratio=0.8):
-    """Return lazy train/test text iterables for source files.
-
-    Multiple files use the last file as the test split. A single file is split
-    by document count, which is provided by ``count`` and streamed lazily.
-    """
-    paths = list(paths)
-    if not paths:
-        raise FileNotFoundError("No source files to split")
-
-    if len(paths) > 1:
-        return reader(paths[:-1]), reader(paths[-1:])
-
-    total = count(paths)
-    if total < 2:
-        raise ValueError(f"Not enough documents to split: {total}")
-    split_index = min(total - 1, max(1, int(total * train_ratio)))
-    return (
-        islice(reader(paths), 0, split_index),
-        islice(reader(paths), split_index, None),
-    )
-
-
 def write_parquet_rows(path, rows):
     """Write row dictionaries to ``path`` while inferring the parquet schema."""
     import pyarrow as pa
@@ -233,24 +237,45 @@ def write_parquet_rows(path, rows):
     return count
 
 
-def prepare_json_splits(data_dir, sources, splits, source_dirname="raw"):
-    """Copy raw parquet source rows into one ``<split>.parquet`` per split."""
-    data_dir = ensure_dir(data_dir)
-    source_dir = data_dir / source_dirname
-    if not source_dir.exists():
-        raise FileNotFoundError(f"{source_dir} not found; run with --fetch first")
+def prepare_json_splits(data_dir, source_paths, splits_map):
+    """Write one ``<split>.parquet`` per ``SPLITS_MAP`` target split.
 
-    for split in splits:
-        paths = []
-        for config, source_split in sources:
-            if source_split != split:
-                continue
-            paths.extend(sorted((source_dir / config / split).glob("*.parquet")))
-        count = write_parquet_rows(
-            data_dir / f"{split}.parquet",
-            read_parquet_rows(paths),
-        )
-        print(f"  Wrote {count:,} rows -> {data_dir / f'{split}.parquet'}", file=sys.stderr, flush=True)
+    ``source_paths`` maps a source name to its ordered parquet paths. Rows are
+    selected by ``index``/``size`` fractions of the source row count, after an
+    optional buffer shuffle seeded by ``shuffle``.
+    """
+    data_dir = ensure_dir(data_dir)
+    for target, spec in splits_map.items():
+        paths = source_paths[spec["source"]]
+        if not paths:
+            raise FileNotFoundError(f"No source parquet for {spec['source']}; run with --fetch first")
+        rows = read_parquet_rows(paths)
+        seed = spec.get("shuffle")
+        if seed is not None:
+            rows = ShuffledDataset(rows, buffer_size=1000, seed=seed)
+        start, stop = split_bounds(spec, count_parquet_rows(paths))
+        count = write_parquet_rows(data_dir / f"{target}.parquet", islice(rows, start, stop))
+        print(f"  Wrote {count:,} rows -> {data_dir / f'{target}.parquet'}", file=sys.stderr, flush=True)
+
+
+def prepare_text_splits(data_dir, source_paths, splits_map, reader, count, column="text"):
+    """Write one ``<split>.parquet`` per ``SPLITS_MAP`` target split from text sources.
+
+    ``source_paths`` maps a source name to its ordered source files; ``reader``
+    yields text documents for those files; ``count`` returns the source document
+    count used to resolve ``index``/``size`` fractions.
+    """
+    data_dir = ensure_dir(data_dir)
+    for target, spec in splits_map.items():
+        paths = source_paths[spec["source"]]
+        if not paths:
+            raise FileNotFoundError(f"No source files for {spec['source']}; run with --fetch first")
+        documents = reader(paths)
+        seed = spec.get("shuffle")
+        if seed is not None:
+            documents = ShuffledDataset(documents, buffer_size=1000, seed=seed)
+        start, stop = split_bounds(spec, count(paths))
+        write_text_splits(data_dir, {target: islice(documents, start, stop)}, column=column)
 
 
 def write_dataset_parquet(path, dataset, column="text"):

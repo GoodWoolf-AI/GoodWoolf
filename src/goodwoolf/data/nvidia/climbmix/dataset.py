@@ -26,13 +26,15 @@ import argparse
 from pathlib import Path
 
 from goodwoolf.utils.data import (
+    SPLIT_TRAIN,
+    SPLIT_VAL,
     TextDataset,
     count_lines,
-    split_source_texts,
+    prepare_text_splits,
+    resolve_split_name,
     text_metadata,
-    write_text_splits,
 )
-from goodwoolf.utils.system import dataset_path, ensure_dir
+from goodwoolf.utils.system import dataset_path
 
 NUM_PROC = 8
 DATASET_NAME = "nvidia/Nemotron-ClimbMix"
@@ -41,8 +43,13 @@ DATA_NAME = "/".join(Path(__file__).parent.parts[-2:])
 # The full 400B-token dataset is shipped as tokenized JSONL shards on main.
 SOURCE_PATTERN = "part_*.tokenized.jsonl"
 SOURCE_DIRNAME = "raw"
-SPLITS = ("train", "test")
 TRAIN_RATIO = 0.8
+
+SPLITS_MAP = {
+    SPLIT_TRAIN: {"source": "train", "index": 0.0, "size": TRAIN_RATIO},
+    SPLIT_VAL: {"source": "train", "index": TRAIN_RATIO, "size": 1.0 - TRAIN_RATIO},
+}
+SPLITS = tuple(SPLITS_MAP)
 ENCODING = "gpt2"
 SPECIAL_EOT_TOKENS = ["<|endoftext|>"]
 SPECIAL_TOKEN = re.compile(r"<\|[A-Za-z0-9_\-\. ]+\|>")
@@ -68,21 +75,7 @@ def _clean_documents(raw_paths, encoding):
 
 
 def _resolve_requested_split(split):
-    if split is None:
-        return None
-    if split not in ("train", "val", "test"):
-        raise ValueError(f"Unknown split: {split!r} (expected 'train', 'val', 'test', or None)")
-    if len(SPLITS) == 2:
-        mapping = {"train": SPLITS[0], "val": SPLITS[1]}
-    elif len(SPLITS) == 3:
-        mapping = {"train": SPLITS[0], "val": SPLITS[1], "test": SPLITS[2]}
-    elif len(SPLITS) == 1:
-        mapping = {"train": SPLITS[0]}
-    else:
-        raise ValueError(f"No split mapping defined for {len(SPLITS)} splits: {SPLITS}")
-    if split not in mapping:
-        raise ValueError(f"Requested split {split!r} is not available for this dataset (splits: {', '.join(SPLITS)})")
-    return mapping[split]
+    return resolve_split_name(split, SPLITS)
 
 
 def fetch():
@@ -102,26 +95,21 @@ def fetch():
 
 
 def prepare():
-    """Detokenize the ClimbMix GPT-2 tokens into train.parquet and test.parquet."""
+    """Write one ``<split>.parquet`` per ``SPLITS_MAP`` target."""
     import tiktoken
 
-    data_dir = ensure_dir(dataset_path(DATA_NAME))
-    source_dir = data_dir / SOURCE_DIRNAME
-    raw_paths = sorted(source_dir.glob(SOURCE_PATTERN))
-    if not raw_paths:
-        raise FileNotFoundError(f"No {SOURCE_PATTERN} in {source_dir}; run with --fetch first")
-
+    data_dir = dataset_path(DATA_NAME)
+    source_dir = Path(data_dir) / SOURCE_DIRNAME
+    source_paths = {"train": sorted(source_dir.glob(SOURCE_PATTERN))}
     encoding = tiktoken.get_encoding(ENCODING)
 
-    print(f"Detokenizing {len(raw_paths)} source file(s) ...", file=sys.stderr, flush=True)
-    train_texts, test_texts = split_source_texts(
-        raw_paths,
+    prepare_text_splits(
+        data_dir,
+        source_paths,
+        SPLITS_MAP,
         lambda paths: _clean_documents(paths, encoding),
         count_lines,
-        TRAIN_RATIO,
     )
-    print("Writing parquet splits ...", file=sys.stderr, flush=True)
-    write_text_splits(data_dir, dict(zip(SPLITS, (train_texts, test_texts))))
 
 
 def load_data(split=None, raw=False):

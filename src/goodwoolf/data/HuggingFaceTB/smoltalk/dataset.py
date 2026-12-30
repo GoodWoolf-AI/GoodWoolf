@@ -28,7 +28,14 @@ import argparse
 from pathlib import Path
 
 from goodwoolf.utils.converse import record_text
-from goodwoolf.utils.data import JsonDataset, prepare_json_splits
+from goodwoolf.utils.data import (
+    SPLIT_TRAIN,
+    SPLIT_TEST,
+    SPLIT_VAL,
+    JsonDataset,
+    prepare_json_splits,
+    resolve_split_name,
+)
 from goodwoolf.utils.system import dataset_path
 
 DATASET_NAME = "HuggingFaceTB/smol-smoltalk"
@@ -38,14 +45,15 @@ DATA_NAME = "/".join(Path(__file__).parent.parts[-2:])
 SOURCE_DIRNAME = "raw"
 PARQUET_REVISION = "refs/convert/parquet"
 
-# The ``default`` config, as ``(config, split)`` pairs.
-SOURCES = (
-    ("default", "train"),
-    ("default", "test"),
-)
+SOURCE_CONFIG = "default"
+SOURCE_SPLITS = ("train", "test")
+SOURCES = tuple((SOURCE_CONFIG, split) for split in SOURCE_SPLITS)
 
-# Output split order; each is written to its own ``<split>.parquet``.
-SPLITS = ("train", "test")
+SPLITS_MAP = {
+    SPLIT_TRAIN: {"source": "train", "index": 0.0, "size": 1.0},
+    SPLIT_VAL: {"source": "test", "index": 0.0, "size": 1.0},
+}
+SPLITS = tuple(SPLITS_MAP)
 
 
 def fetch():
@@ -73,38 +81,20 @@ def _conversation(row):
     }
 
 
+def _source_paths(source_dir, split):
+    return sorted((source_dir / SOURCE_CONFIG / split).glob("*.parquet"))
+
+
 def prepare():
-    """Write one ``<split>.parquet`` per fetched SmolTalk split."""
-    prepare_json_splits(dataset_path(DATA_NAME), SOURCES, SPLITS, SOURCE_DIRNAME)
+    """Write one ``<split>.parquet`` per ``SPLITS_MAP`` target."""
+    data_dir = dataset_path(DATA_NAME)
+    source_dir = Path(data_dir) / SOURCE_DIRNAME
+    source_paths = {split: _source_paths(source_dir, split) for split in SOURCE_SPLITS}
+    prepare_json_splits(data_dir, source_paths, SPLITS_MAP)
 
 
 def _resolve_requested_split(split):
-    if split is None:
-        return None
-    if split not in ("train", "val", "test"):
-        raise ValueError(f"Unknown split: {split!r} (expected 'train', 'val', 'test', or None)")
-    if len(SPLITS) == 2:
-        mapping = {"train": SPLITS[0], "val": SPLITS[1]}
-    elif len(SPLITS) == 3:
-        mapping = {"train": SPLITS[0], "val": SPLITS[1], "test": SPLITS[2]}
-    elif len(SPLITS) == 1:
-        mapping = {"train": SPLITS[0]}
-    else:
-        raise ValueError(f"No split mapping defined for {len(SPLITS)} splits: {SPLITS}")
-    if split not in mapping:
-        raise ValueError(f"Requested split {split!r} is not available for this dataset (splits: {', '.join(SPLITS)})")
-    return mapping[split]
-
-
-def _split_paths(names):
-    data_dir = dataset_path(DATA_NAME)
-    paths = []
-    for name in names:
-        path = Path(data_dir) / f"{name}.parquet"
-        if not path.exists():
-            raise FileNotFoundError(f"Dataset split not found at {path}; run with --prepare first")
-        paths.append(path)
-    return paths
+    return resolve_split_name(split, SPLITS)
 
 
 def load_data(split=None, raw=False):

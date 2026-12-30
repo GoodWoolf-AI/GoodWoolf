@@ -17,18 +17,30 @@ import argparse
 from pathlib import Path
 
 from goodwoolf.utils.data import (
+    SPLIT_TEST,
+    SPLIT_TRAIN,
+    SPLIT_VAL,
     TextDataset,
+    count_parquet_rows,
+    prepare_text_splits,
     read_parquet_texts,
+    resolve_split_name,
     text_metadata,
-    write_text_splits,
 )
-from goodwoolf.utils.system import dataset_path, ensure_dir
+from goodwoolf.utils.system import dataset_path
 
 DATASET_NAME = "Salesforce/wikitext"
 DATASET_CONFIG = "wikitext-2-raw-v1"
 DATA_NAME = "/".join(Path(__file__).parent.parts[-2:])
 SOURCE_DIRNAME = "raw"
-SPLITS = ("train", "validation", "test")
+SOURCE_SPLITS = ("train", "validation", "test")
+
+SPLITS_MAP = {
+    SPLIT_TRAIN: {"source": "train", "index": 0.0, "size": 1.0},
+    SPLIT_VAL: {"source": "validation", "index": 0.0, "size": 1.0},
+    SPLIT_TEST: {"source": "test", "index": 0.0, "size": 1.0},
+}
+SPLITS = tuple(SPLITS_MAP)
 
 
 def _source_paths(source_dir, split):
@@ -46,44 +58,21 @@ def fetch():
         allow_patterns=[f"{DATASET_CONFIG}/*.parquet"],
         local_dir=dest,
     )
-    for split in SPLITS:
+    for split in SOURCE_SPLITS:
         paths = _source_paths(dest, split)
         print(f"  {split}: {len(paths)} shard(s)", file=sys.stderr, flush=True)
 
 
 def prepare():
-    """Write train.parquet, validation.parquet, and test.parquet."""
-    data_dir = ensure_dir(dataset_path(DATA_NAME))
-    source_dir = data_dir / SOURCE_DIRNAME
-    if not source_dir.exists():
-        raise FileNotFoundError(f"{source_dir} not found; run with --fetch first")
-
-    splits = {}
-    for split in SPLITS:
-        paths = _source_paths(source_dir, split)
-        if not paths:
-            raise FileNotFoundError(f"No WikiText-2 source files for {split}; run with --fetch first")
-        splits[split] = read_parquet_texts(paths)
-
-    write_text_splits(data_dir, splits)
+    """Write one ``<split>.parquet`` per ``SPLITS_MAP`` target."""
+    data_dir = dataset_path(DATA_NAME)
+    source_dir = Path(data_dir) / SOURCE_DIRNAME
+    source_paths = {split: _source_paths(source_dir, split) for split in SOURCE_SPLITS}
+    prepare_text_splits(data_dir, source_paths, SPLITS_MAP, read_parquet_texts, count_parquet_rows)
 
 
 def _resolve_requested_split(split):
-    if split is None:
-        return None
-    if split not in ("train", "val", "test"):
-        raise ValueError(f"Unknown split: {split!r} (expected 'train', 'val', 'test', or None)")
-    if len(SPLITS) == 2:
-        mapping = {"train": SPLITS[0], "val": SPLITS[1]}
-    elif len(SPLITS) == 3:
-        mapping = {"train": SPLITS[0], "val": SPLITS[1], "test": SPLITS[2]}
-    elif len(SPLITS) == 1:
-        mapping = {"train": SPLITS[0]}
-    else:
-        raise ValueError(f"No split mapping defined for {len(SPLITS)} splits: {SPLITS}")
-    if split not in mapping:
-        raise ValueError(f"Requested split {split!r} is not available for this dataset (splits: {', '.join(SPLITS)})")
-    return mapping[split]
+    return resolve_split_name(split, SPLITS)
 
 
 def load_data(split=None, raw=False):
