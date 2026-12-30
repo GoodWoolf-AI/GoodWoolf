@@ -189,19 +189,16 @@ def _solution_messages(answer):
     return messages
 
 
-def _resolve_requested_split(split):
-    return resolve_split_name(split, SPLITS)
-
 
 def load_data(split=None, raw=False):
-    resolved = _resolve_requested_split(split)
+    resolved = resolve_split_name(split, SPLITS)
     names = SPLITS if resolved is None else (resolved,)
     return JsonDataset(_split_paths(names), None if raw else _conversation)
 
 
 def metadata(split=None):
     """Print statistics for one split, or for every split when ``split`` is None."""
-    resolved = _resolve_requested_split(split)
+    resolved = resolve_split_name(split, SPLITS)
     for name in SPLITS if resolved is None else (resolved,):
         dataset = JsonDataset(_split_paths((name,)), _conversation)
         count = 0

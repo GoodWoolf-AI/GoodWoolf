@@ -45,9 +45,20 @@ SOURCE_PATTERN = "part_*.tokenized.jsonl"
 SOURCE_DIRNAME = "raw"
 TRAIN_RATIO = 0.8
 
+SPLIT_SEED = 42
 SPLITS_MAP = {
-    SPLIT_TRAIN: {"source": "train", "index": 0.0, "size": TRAIN_RATIO},
-    SPLIT_VAL: {"source": "train", "index": TRAIN_RATIO, "size": 1.0 - TRAIN_RATIO},
+    SPLIT_TRAIN: {
+        "source": "train",
+        "index": 0.0,
+        "size": TRAIN_RATIO,
+        "shuffle": SPLIT_SEED,
+    },
+    SPLIT_VAL: {
+        "source": "train",
+        "index": TRAIN_RATIO,
+        "size": 1.0 - TRAIN_RATIO,
+        "shuffle": SPLIT_SEED,
+    },
 }
 SPLITS = tuple(SPLITS_MAP)
 ENCODING = "gpt2"
@@ -73,9 +84,6 @@ def _clean_documents(raw_paths, encoding):
                         if document:
                             yield document
 
-
-def _resolve_requested_split(split):
-    return resolve_split_name(split, SPLITS)
 
 
 def fetch():
@@ -113,7 +121,7 @@ def prepare():
 
 
 def load_data(split=None, raw=False):
-    resolved = _resolve_requested_split(split)
+    resolved = resolve_split_name(split, SPLITS)
     data_dir = dataset_path(DATA_NAME)
     if resolved is None:
         names = SPLITS
@@ -129,7 +137,7 @@ def load_data(split=None, raw=False):
 
 
 def metadata(split=None):
-    resolved = _resolve_requested_split(split)
+    resolved = resolve_split_name(split, SPLITS)
     data_dir = dataset_path(DATA_NAME)
     if resolved is None:
         names = SPLITS

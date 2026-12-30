@@ -77,12 +77,8 @@ def prepare():
     prepare_text_splits(data_dir, source_paths, SPLITS_MAP, read_parquet_texts, count_parquet_rows)
 
 
-def _resolve_requested_split(split):
-    return resolve_split_name(split, SPLITS)
-
-
 def load_data(split=None, raw=False):
-    resolved = _resolve_requested_split(split)
+    resolved = resolve_split_name(split, SPLITS)
     data_dir = dataset_path(DATA_NAME)
     if resolved is None:
         names = SPLITS
@@ -98,7 +94,7 @@ def load_data(split=None, raw=False):
 
 
 def metadata(split=None):
-    resolved = _resolve_requested_split(split)
+    resolved = resolve_split_name(split, SPLITS)
     data_dir = dataset_path(DATA_NAME)
     if resolved is None:
         names = SPLITS
