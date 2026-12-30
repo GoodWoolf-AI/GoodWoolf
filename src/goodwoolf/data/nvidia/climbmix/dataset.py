@@ -43,6 +43,39 @@ TRAIN_RATIO = 0.8
 ENCODING = "gpt2"
 
 
+def _texts(raw_paths, encoding):
+    """Yield text by decoding the GPT-2 token ids of each tokenized JSONL record."""
+    total = len(raw_paths)
+    for idx, path in enumerate(raw_paths, start=1):
+        print(f"  Detokenizing [{idx}/{total}] {path.name}", file=sys.stderr, flush=True)
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                tokens = json.loads(line).get("tokens", [])
+                if tokens:
+                    yield encoding.decode(tokens)
+
+
+def _resolve_requested_split(split):
+    if split is None:
+        return None
+    if split not in ("train", "val", "test"):
+        raise ValueError(f"Unknown split: {split!r} (expected 'train', 'val', 'test', or None)")
+    if len(SPLITS) == 2:
+        mapping = {"train": SPLITS[0], "val": SPLITS[1]}
+    elif len(SPLITS) == 3:
+        mapping = {"train": SPLITS[0], "val": SPLITS[1], "test": SPLITS[2]}
+    elif len(SPLITS) == 1:
+        mapping = {"train": SPLITS[0]}
+    else:
+        raise ValueError(f"No split mapping defined for {len(SPLITS)} splits: {SPLITS}")
+    if split not in mapping:
+        raise ValueError(f"Requested split {split!r} is not available for this dataset (splits: {', '.join(SPLITS)})")
+    return mapping[split]
+
+
 def fetch():
     """Download the tokenized ClimbMix JSONL shards via the HuggingFace Hub API."""
     from huggingface_hub import snapshot_download
@@ -57,21 +90,6 @@ def fetch():
     )
     paths = sorted(dest.glob(SOURCE_PATTERN))
     print(f"  {len(paths)} jsonl shard(s) -> {dest}", file=sys.stderr, flush=True)
-
-
-def _texts(raw_paths, encoding):
-    """Yield text by decoding the GPT-2 token ids of each tokenized JSONL record."""
-    total = len(raw_paths)
-    for idx, path in enumerate(raw_paths, start=1):
-        print(f"  Detokenizing [{idx}/{total}] {path.name}", file=sys.stderr, flush=True)
-        with open(path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                tokens = json.loads(line).get("tokens", [])
-                if tokens:
-                    yield encoding.decode(tokens)
 
 
 def prepare():
@@ -97,24 +115,6 @@ def prepare():
     write_text_splits(data_dir, dict(zip(SPLITS, (train_texts, test_texts))))
 
 
-def _resolve_requested_split(split):
-    if split is None:
-        return None
-    if split not in ("train", "val", "test"):
-        raise ValueError(f"Unknown split: {split!r} (expected 'train', 'val', 'test', or None)")
-    if len(SPLITS) == 2:
-        mapping = {"train": SPLITS[0], "val": SPLITS[1]}
-    elif len(SPLITS) == 3:
-        mapping = {"train": SPLITS[0], "val": SPLITS[1], "test": SPLITS[2]}
-    elif len(SPLITS) == 1:
-        mapping = {"train": SPLITS[0]}
-    else:
-        raise ValueError(f"No split mapping defined for {len(SPLITS)} splits: {SPLITS}")
-    if split not in mapping:
-        raise ValueError(f"Requested split {split!r} is not available for this dataset (splits: {', '.join(SPLITS)})")
-    return mapping[split]
-
-
 def load_data(split=None, raw=False):
     resolved = _resolve_requested_split(split)
     data_dir = dataset_path(DATA_NAME)
@@ -132,6 +132,9 @@ def load_data(split=None, raw=False):
 
 
 def metadata(split=None):
+    import tiktoken
+    from types import SimpleNamespace
+
     resolved = _resolve_requested_split(split)
     data_dir = dataset_path(DATA_NAME)
     if resolved is None:
@@ -144,7 +147,11 @@ def metadata(split=None):
         if not path.exists():
             raise FileNotFoundError(f"Dataset split not found at {path}; run with --prepare first")
         paths.append(path)
-    text_metadata(paths)
+    encoding = tiktoken.get_encoding(ENCODING)
+    # Handle error: Encountered text corresponding to disallowed special token '<|endoftext|>'.
+    tokenizer = SimpleNamespace(encode=lambda text: encoding.encode(text, allowed_special="all"))
+    #tokenizer = SimpleNamespace(encode=lambda text: encoding.encode(text, disallowed_special=()))
+    text_metadata(paths, tokenizer=tokenizer)
     print("Format: parquet text column (tokenized at training time)")
 
 

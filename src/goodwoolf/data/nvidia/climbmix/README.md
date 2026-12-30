@@ -27,7 +27,16 @@ tiktoken's `gpt2` encoding and writes `train.txt` and `test.txt` to:
 ~/.goodwoolf/data/nvidia/climbmix/
 ```
 
-references:
+## Metadata stats
+
+| File | Documents | Total chars | Avg chars/Document |
+| --- | ---: | ---: | ---: |
+| `nvidia/climbmix/train.parquet` | 547,781,850 | 1,630,451,558,161 | 2,976.5 |
+| `nvidia/climbmix/test.parquet` | 5,533,206 | 15,512,859,989 | 2,803.6 |
+
+Dataset is stored in parquet text column and tokenized at training time.
+
+## References:
 
 - [CLIMB paper](https://arxiv.org/abs/2504.13161)
-- [ClimbMix on the Hub](https://huggingface.co/datasets/nvidia/Nemotron-ClimbMix)
+- [ClimbMix on Hugging Face](https://huggingface.co/datasets/nvidia/Nemotron-ClimbMix)
