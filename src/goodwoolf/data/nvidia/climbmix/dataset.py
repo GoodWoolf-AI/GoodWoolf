@@ -3,6 +3,8 @@
 The output is tokenizer-independent: ``prepare`` detokenizes the source JSONL
 shards and writes ``train.parquet`` and ``test.parquet`` with one document per
 row in the ``text`` column; tokenization happens at training time.
+``SPECIAL_EOT_TOKENS`` delimit documents, and all other ``<|...|>`` special
+tokens are removed before writing.
 
 ``nvidia/Nemotron-ClimbMix`` ships GPT-2 token ids (the ``tokens`` field of
 each ``part_*.tokenized.jsonl`` record), so ``prepare`` detokenizes them back
@@ -19,6 +21,7 @@ Writes ``train.parquet`` and ``test.parquet`` under
 
 import sys
 import json
+import re
 import argparse
 from pathlib import Path
 
@@ -41,10 +44,13 @@ SOURCE_DIRNAME = "raw"
 SPLITS = ("train", "test")
 TRAIN_RATIO = 0.8
 ENCODING = "gpt2"
+SPECIAL_EOT_TOKENS = ["<|endoftext|>"]
+SPECIAL_TOKEN = re.compile(r"<\|[A-Za-z0-9_\-\. ]+\|>")
 
 
-def _texts(raw_paths, encoding):
-    """Yield text by decoding the GPT-2 token ids of each tokenized JSONL record."""
+def _clean_documents(raw_paths, encoding):
+    """Yield cleaned documents from the tokenized JSONL records."""
+    boundary = re.compile("|".join(re.escape(token) for token in SPECIAL_EOT_TOKENS))
     total = len(raw_paths)
     for idx, path in enumerate(raw_paths, start=1):
         print(f"  Detokenizing [{idx}/{total}] {path.name}", file=sys.stderr, flush=True)
@@ -55,7 +61,10 @@ def _texts(raw_paths, encoding):
                     continue
                 tokens = json.loads(line).get("tokens", [])
                 if tokens:
-                    yield encoding.decode(tokens)
+                    for document in boundary.split(encoding.decode(tokens)):
+                        document = SPECIAL_TOKEN.sub("", document).strip()
+                        if document:
+                            yield document
 
 
 def _resolve_requested_split(split):
@@ -107,7 +116,7 @@ def prepare():
     print(f"Detokenizing {len(raw_paths)} source file(s) ...", file=sys.stderr, flush=True)
     train_texts, test_texts = split_source_texts(
         raw_paths,
-        lambda paths: _texts(paths, encoding),
+        lambda paths: _clean_documents(paths, encoding),
         count_lines,
         TRAIN_RATIO,
     )
@@ -132,9 +141,6 @@ def load_data(split=None, raw=False):
 
 
 def metadata(split=None):
-    import tiktoken
-    from types import SimpleNamespace
-
     resolved = _resolve_requested_split(split)
     data_dir = dataset_path(DATA_NAME)
     if resolved is None:
@@ -147,11 +153,7 @@ def metadata(split=None):
         if not path.exists():
             raise FileNotFoundError(f"Dataset split not found at {path}; run with --prepare first")
         paths.append(path)
-    encoding = tiktoken.get_encoding(ENCODING)
-    # Handle error: Encountered text corresponding to disallowed special token '<|endoftext|>'.
-    tokenizer = SimpleNamespace(encode=lambda text: encoding.encode(text, allowed_special="all"))
-    #tokenizer = SimpleNamespace(encode=lambda text: encoding.encode(text, disallowed_special=()))
-    text_metadata(paths, tokenizer=tokenizer)
+    text_metadata(paths)
     print("Format: parquet text column (tokenized at training time)")
 
 

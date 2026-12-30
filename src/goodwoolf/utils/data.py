@@ -116,35 +116,22 @@ def write_text_splits(data_dir, splits, column="text"):
     return paths
 
 
-def text_metadata(files, column="text", tokenizer=None):
-    """Print statistics for one split, or for every split when ``split`` is None.
-
-    When ``tokenizer`` is provided, each document is tokenized and token
-    statistics are included in the output.
-    """
+def text_metadata(files, column="text"):
+    """Print character statistics for each split."""
     print("Splits:")
     for path in files:
         dataset = TextDataset([path], column=column)
         count = 0
         total_chars = 0
-        total_tokens = 0
         for record in dataset:
             count += 1
             total_chars += len(record)
-            if tokenizer is not None:
-                total_tokens += len(tokenizer.encode(record))
 
         print(f"File:            {path}")
         print(f"Examples:        {count:,}")
         print(f"Total chars:     {total_chars:,}")
         if count:
             print(f"Avg chars/ex:    {total_chars / count:,.1f}")
-        if tokenizer is not None:
-            print(f"Total tokens:    {total_tokens:,}")
-            if count:
-                print(f"Avg tokens/ex:   {total_tokens / count:,.1f}")
-            if total_tokens:
-                print(f"Avg chars/token: {total_chars / total_tokens:,.1f}")
         print(f"Format:          GoodWoolf conversation messages (SFT categorical)")
 
 
