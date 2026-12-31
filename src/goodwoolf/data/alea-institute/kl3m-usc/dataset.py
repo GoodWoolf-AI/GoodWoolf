@@ -1,16 +1,15 @@
 """Prepare KL3M USC as parquet text.
 
-The source dataset stores KL3M token ids instead of raw text. ``prepare``
-decodes those tokens with the KL3M tokenizer and writes ``train.parquet`` and
-``test.parquet`` with one document per row in the ``text`` column. The single
-source shard is split by document count, with the final 20% used as the test
-split. Tokenization happens again at training time with the model tokenizer.
+The source dataset stores KL3M token ids instead of raw text. ``decode``
+decodes those tokens with the KL3M tokenizer into ``cleaned.parquet`` (one
+document per row in the ``text`` column); ``prepare`` then splits that cleaned
+dataset into the ``SPLITS_MAP`` targets. Tokenization happens again at training
+time with the model tokenizer.
 
 Usage:
-    goodwoolf dataset alea-institute/kl3m-usc [--fetch] [--prepare]
-                              
+    goodwoolf dataset prepare alea-institute/kl3m-usc
 
-Writes ``train.parquet`` and ``test.parquet`` under
+Writes ``cleaned.parquet``, ``train.parquet``, and ``val.parquet`` under
 ``<GOODWOOLF_DATA>/alea-institute/kl3m-usc``.
 """
 
@@ -22,12 +21,12 @@ from goodwoolf.utils.data import (
     SPLIT_TRAIN,
     SPLIT_VAL,
     TextDataset,
-    count_parquet_rows,
     prepare_text_splits,
     resolve_split_name,
     text_metadata,
+    write_dataset_parquet,
 )
-from goodwoolf.utils.system import dataset_path
+from goodwoolf.utils.system import dataset_path, ensure_dir
 
 DATASET_NAME = "alea-institute/kl3m-data-usc"
 TOKENIZER_NAME = "alea-institute/kl3m-004-128k-cased"
@@ -35,6 +34,7 @@ DATA_NAME = "/".join(Path(__file__).parent.parts[-2:])
 SOURCE_DIRNAME = "raw"
 SOURCE_DIR = "data"
 SOURCE_PATTERN = "train-*.parquet"
+CLEANED_PARQUET = "cleaned.parquet"
 TRAIN_RATIO = 0.8
 
 SPLITS_MAP = {
@@ -63,7 +63,7 @@ def fetch():
     print(f"  {len(paths)} parquet shard(s) -> {dest / SOURCE_DIR}", file=sys.stderr, flush=True)
 
 
-def _texts(paths):
+def _decode_documents(paths):
     """Decode KL3M token ids into documents."""
     import pyarrow.parquet as pq
     from transformers import AutoTokenizer
@@ -81,12 +81,28 @@ def _texts(paths):
                     yield text
 
 
-def prepare():
-    """Decode KL3M tokens into one ``<split>.parquet`` per ``SPLITS_MAP`` target."""
-    data_dir = dataset_path(DATA_NAME)
+def decode():
+    """Decode KL3M token ids into ``cleaned.parquet`` (one document per row)."""
+    data_dir = ensure_dir(dataset_path(DATA_NAME))
     source_dir = Path(data_dir) / SOURCE_DIRNAME
-    source_paths = {"train": _source_paths(source_dir)}
-    prepare_text_splits(data_dir, source_paths, SPLITS_MAP, _texts, count_parquet_rows)
+    raw_paths = _source_paths(source_dir)
+    if not raw_paths:
+        raise FileNotFoundError(f"No {SOURCE_PATTERN} in {source_dir / SOURCE_DIR}; run with --fetch first")
+
+    target = data_dir / CLEANED_PARQUET
+    count = write_dataset_parquet(target, _decode_documents(raw_paths))
+    print(f"  Wrote {count:,} documents -> {target}", file=sys.stderr, flush=True)
+
+
+def prepare():
+    """Split ``cleaned.parquet`` into one ``<split>.parquet`` per ``SPLITS_MAP`` target."""
+    data_dir = ensure_dir(dataset_path(DATA_NAME))
+    cleaned = data_dir / CLEANED_PARQUET
+    if not cleaned.exists():
+        decode()
+
+    source_paths = {"train": [cleaned]}
+    prepare_text_splits(data_dir, source_paths, SPLITS_MAP)
 
 
 def load_data(split=None, raw=False):
@@ -127,7 +143,7 @@ def main(argv=None, prog=None):
     actions = parser.add_subparsers(dest="action")
 
     actions.add_parser("fetch", help="Download the source dataset.")
-    actions.add_parser("prepare", help="Write text parquet split files.")
+    actions.add_parser("prepare", help="Write decoded and split parquet files.")
 
     metadata_parser = actions.add_parser("metadata", help="Print dataset statistics and splits.")
     metadata_parser.add_argument(

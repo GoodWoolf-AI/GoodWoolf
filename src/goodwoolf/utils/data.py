@@ -191,15 +191,6 @@ def count_parquet_rows(paths):
     return sum(pq.ParquetFile(path).metadata.num_rows for path in paths)
 
 
-def count_lines(paths):
-    """Count non-empty text lines without loading the files into memory."""
-    total = 0
-    for path in paths:
-        with open(path, "r", encoding="utf-8") as f:
-            total += sum(1 for line in f if line.strip())
-    return total
-
-
 def write_parquet_rows(path, rows):
     """Write row dictionaries to ``path`` while inferring the parquet schema."""
     import pyarrow as pa
@@ -258,24 +249,15 @@ def prepare_json_splits(data_dir, source_paths, splits_map):
         print(f"  Wrote {count:,} rows -> {data_dir / f'{target}.parquet'}", file=sys.stderr, flush=True)
 
 
-def prepare_text_splits(data_dir, source_paths, splits_map, reader, count, column="text"):
-    """Write one ``<split>.parquet`` per ``SPLITS_MAP`` target split from text sources.
+def prepare_text_splits(data_dir, source_paths, splits_map, column="text"):
+    """Write one ``<split>.parquet`` per ``SPLITS_MAP`` target split.
 
-    ``source_paths`` maps a source name to its ordered source files; ``reader``
-    yields text documents for those files; ``count`` returns the source document
-    count used to resolve ``index``/``size`` fractions.
+    ``source_paths`` maps a source name to its ordered parquet files of cleaned
+    documents (one document per row in ``column``). Rows are selected by
+    ``index``/``size`` fractions of the source row count, after an optional
+    buffer shuffle seeded by ``shuffle``.
     """
-    data_dir = ensure_dir(data_dir)
-    for target, spec in splits_map.items():
-        paths = source_paths[spec["source"]]
-        if not paths:
-            raise FileNotFoundError(f"No source files for {spec['source']}; run with --fetch first")
-        documents = reader(paths)
-        seed = spec.get("shuffle")
-        if seed is not None:
-            documents = ShuffledDataset(documents, buffer_size=1000, seed=seed)
-        start, stop = split_bounds(spec, count(paths))
-        write_text_splits(data_dir, {target: islice(documents, start, stop)}, column=column)
+    prepare_json_splits(data_dir, source_paths, splits_map)
 
 
 def write_dataset_parquet(path, dataset, column="text"):
