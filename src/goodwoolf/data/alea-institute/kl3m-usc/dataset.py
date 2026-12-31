@@ -69,7 +69,9 @@ def _decode_documents(paths):
     from transformers import AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(TOKENIZER_NAME)
-    for path in paths:
+    total = len(paths)
+    for idx, path in enumerate(paths, start=1):
+        print(f"  Detokenizing [{idx}/{total}] {path.name}", file=sys.stderr, flush=True)
         parquet = pq.ParquetFile(path)
         for row_group in range(parquet.num_row_groups):
             tokens = parquet.read_row_group(row_group, columns=["tokens"]).column("tokens").to_pylist()
@@ -83,6 +85,8 @@ def _decode_documents(paths):
 
 def decode():
     """Decode KL3M token ids into ``cleaned.parquet`` (one document per row)."""
+    print("Detokenizing dataset")
+
     data_dir = ensure_dir(dataset_path(DATA_NAME))
     source_dir = Path(data_dir) / SOURCE_DIRNAME
     raw_paths = _source_paths(source_dir)
