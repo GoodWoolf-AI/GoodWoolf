@@ -34,7 +34,7 @@ from goodwoolf.utils.converse import record_text, render_mc
 from goodwoolf.utils.data import (
     SPLIT_TRAIN,
     SPLIT_VAL,
-    JsonDataset,
+    ParquetDataset,
     write_parquet_splits,
     resolve_split_name,
 )
@@ -74,7 +74,7 @@ def fetch():
     )
     for config, split in SOURCES:
         paths = sorted((dest / config / split).glob("*.parquet"))
-        print(f"  {config}/{split}: {len(paths)} shard(s)", file=sys.stderr, flush=True)
+        print(f"{config}/{split}: {len(paths)} shard(s)", file=sys.stderr, flush=True)
 
 
 def _conversation(row):
@@ -107,14 +107,14 @@ def prepare():
 def load_data(split=None, raw=False):
     resolved = resolve_split_name(split, SPLITS)
     names = SPLITS if resolved is None else (resolved,)
-    return JsonDataset(_split_paths(names), None if raw else _conversation)
+    return ParquetDataset(_split_paths(names), None if raw else _conversation)
 
 
 def statistics(split=None):
     """Print statistics for one split, or for every split when ``split`` is None."""
     resolved = resolve_split_name(split, SPLITS)
     for name in SPLITS if resolved is None else (resolved,):
-        dataset = JsonDataset(_split_paths((name,)), _conversation)
+        dataset = ParquetDataset(_split_paths((name,)), _conversation)
         count = 0
         total_chars = 0
         subjects = set()

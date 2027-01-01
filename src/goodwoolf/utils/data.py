@@ -76,7 +76,7 @@ def dataset_sample(data_name, start=0, count=1, split=None, seed=None, save_as=N
 
         name = split if split is not None else "combined"
         data_dir = ensure_dir(dataset_path(save_as))
-        written_count = write_dataset_parquet(data_dir / f"{name}.parquet", records)
+        written_count = write_parquet_dataset(data_dir / f"{name}.parquet", records)
         print(f"Wrote {written_count:,} rows -> {data_dir / f'{name}.parquet'}", file=sys.stderr)
 
         source = DATASET_BASE / data_name / "dataset.py"
@@ -119,7 +119,7 @@ def text_statistics(files, column):
     """Print character statistics for each split."""
     print("Splits:")
     for path in files:
-        dataset = TextDataset([path], column=column)
+        dataset = ParquetDataset([path], lambda row: row[column])
         count = 0
         total_chars = 0
         for record in dataset:
@@ -206,57 +206,37 @@ def write_parquet_splits(data_dir, source_paths, splits_map):
             rows = ShuffledDataset(rows, buffer_size=1000, seed=seed)
         start, stop = split_bounds(spec, count_parquet_rows(paths))
         count = write_parquet_rows(data_dir / f"{target}.parquet", islice(rows, start, stop))
-        print(f"  Wrote {count:,} rows -> {data_dir / f'{target}.parquet'}", file=sys.stderr, flush=True)
+        print(f"Wrote {count:,} rows ({target}) -> {data_dir / f'{target}.parquet'}",
+            file=sys.stderr, flush=True
+        )
 
 
-def write_dataset_parquet(path, dataset, column="text"):
+def write_parquet_dataset(path, dataset):
     """Write an iterable of records to ``path`` as parquet.
 
-    String records are stored in ``column`` as text rows; mappings are written
+    String records are stored in a ``text`` column; mappings are written
     row-per-record with an inferred schema. Records are streamed to the writer.
     """
 
     def rows():
         for record in dataset:
-            yield {column: record} if isinstance(record, str) else record
+            yield {"text": record} if isinstance(record, str) else record
 
     return write_parquet_rows(path, rows())
 
 
-class TextDataset:
-    """Iterable dataset of text documents from parquet files."""
+class ParquetDataset:
+    """Iterable dataset of records built from parquet source rows."""
 
-    def __init__(self, files, column):
+    def __init__(self, files, transform=None):
         self.files = [Path(path) for path in files]
-        self.column = column
+        self.transform = transform
         if not self.files:
-            raise ValueError("TextDataset requires parquet files")
-
-    def __iter__(self):
-        for row in read_parquet_rows(self.files, columns=[self.column]):
-            text = row.get(self.column)
-            if text:
-                yield text
-
-    def __len__(self):
-        return count_parquet_rows(self.files)
-
-
-class JsonDataset:
-    """Iterable dataset of conversations built from parquet source rows."""
-
-    def __init__(self, files, conversation):
-        self.files = [Path(path) for path in files]
-        self.conversation = conversation
-        if not self.files:
-            raise ValueError("JsonDataset requires parquet files")
+            raise ValueError("ParquetDataset requires parquet files")
 
     def records(self):
         for row in read_parquet_rows(self.files):
-            if self.conversation is None:
-                yield row
-                continue
-            record = self.conversation(row)
+            record = row if self.transform is None else self.transform(row)
             if record:
                 yield record
 

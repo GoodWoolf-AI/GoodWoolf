@@ -20,10 +20,10 @@ from pathlib import Path
 from goodwoolf.utils.data import (
     SPLIT_TRAIN,
     SPLIT_VAL,
-    TextDataset,
+    ParquetDataset,
     resolve_split_name,
     text_statistics,
-    write_dataset_parquet,
+    write_parquet_dataset,
     write_parquet_splits,
 )
 from goodwoolf.utils.system import dataset_path, ensure_dir
@@ -60,7 +60,7 @@ def fetch():
         local_dir=dest,
     )
     paths = _source_paths(dest)
-    print(f"  {len(paths)} parquet shard(s) -> {dest / SOURCE_DIR}", file=sys.stderr, flush=True)
+    print(f"{len(paths)} parquet shard(s) -> {dest / SOURCE_DIR}", file=sys.stderr, flush=True)
 
 
 def _decode_documents(paths):
@@ -71,7 +71,7 @@ def _decode_documents(paths):
     tokenizer = AutoTokenizer.from_pretrained(TOKENIZER_NAME)
     total = len(paths)
     for idx, path in enumerate(paths, start=1):
-        print(f"  Detokenizing [{idx}/{total}] {path.name}", file=sys.stderr, flush=True)
+        print(f"Detokenizing [{idx}/{total}] {path.name}", file=sys.stderr, flush=True)
         parquet = pq.ParquetFile(path)
         for row_group in range(parquet.num_row_groups):
             tokens = parquet.read_row_group(row_group, columns=["tokens"]).column("tokens").to_pylist()
@@ -94,8 +94,8 @@ def decode():
         raise FileNotFoundError(f"No {SOURCE_PATTERN} in {source_dir / SOURCE_DIR}; run with --fetch first")
 
     target = data_dir / CLEANED_PARQUET
-    count = write_dataset_parquet(target, _decode_documents(raw_paths))
-    print(f"  Wrote {count:,} documents -> {target}", file=sys.stderr, flush=True)
+    count = write_parquet_dataset(target, _decode_documents(raw_paths))
+    print(f"Wrote {count:,} documents -> {target}", file=sys.stderr, flush=True)
 
 
 def prepare():
@@ -122,7 +122,7 @@ def load_data(split=None, raw=False):
         if not path.exists():
             raise FileNotFoundError(f"Dataset split not found at {path}; run with --prepare first")
         paths.append(path)
-    return TextDataset(files=paths, column="text")
+    return ParquetDataset(files=paths, transform=lambda row: row.get('text'))
 
 
 def statistics(split=None):

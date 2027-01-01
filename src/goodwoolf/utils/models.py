@@ -156,7 +156,7 @@ def model_statistics(model_name):
             nelems = 1
             for d in dims:
                 nelems *= d
-            print(f"  {name:60s} {str(dims):20s} {nelems:>12,}")
+            print(f"{name:60s} {str(dims):20s} {nelems:>12,}")
             total += nelems
         print(f"Total params: {total:,}")
 

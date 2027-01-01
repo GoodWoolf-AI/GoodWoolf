@@ -20,7 +20,7 @@ from goodwoolf.utils.data import (
     SPLIT_TEST,
     SPLIT_TRAIN,
     SPLIT_VAL,
-    TextDataset,
+    ParquetDataset,
     resolve_split_name,
     text_statistics,
     write_parquet_splits,
@@ -58,7 +58,7 @@ def fetch():
     )
     for split in SOURCE_SPLITS:
         paths = _source_paths(dest, split)
-        print(f"  {split}: {len(paths)} shard(s)", file=sys.stderr, flush=True)
+        print(f"{split}: {len(paths)} shard(s)", file=sys.stderr, flush=True)
 
 
 def prepare():
@@ -82,7 +82,7 @@ def load_data(split=None, raw=False):
         if not path.exists():
             raise FileNotFoundError(f"Dataset split not found at {path}; run with --prepare first")
         paths.append(path)
-    return TextDataset(files=paths, column="text")
+    return ParquetDataset(files=paths, transform=lambda row: row.get('text'))
 
 
 def statistics(split=None):

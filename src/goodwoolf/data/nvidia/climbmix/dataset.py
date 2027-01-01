@@ -24,10 +24,10 @@ from pathlib import Path
 from goodwoolf.utils.data import (
     SPLIT_TRAIN,
     SPLIT_VAL,
-    TextDataset,
+    ParquetDataset,
     resolve_split_name,
     text_statistics,
-    write_dataset_parquet,
+    write_parquet_dataset,
     write_parquet_splits,
 )
 from goodwoolf.utils.system import dataset_path, ensure_dir
@@ -68,7 +68,7 @@ def _decode_documents(raw_paths, encoding):
     boundary = re.compile("|".join(re.escape(token) for token in SPECIAL_EOT_TOKENS))
     total = len(raw_paths)
     for idx, path in enumerate(raw_paths, start=1):
-        print(f"  Detokenizing [{idx}/{total}] {path.name}", file=sys.stderr, flush=True)
+        print(f"Detokenizing [{idx}/{total}] {path.name}", file=sys.stderr, flush=True)
         with open(path, "r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
@@ -96,7 +96,7 @@ def fetch():
         max_workers=NUM_PROC,
     )
     paths = sorted(dest.glob(SOURCE_PATTERN))
-    print(f"  {len(paths)} jsonl shard(s) -> {dest}", file=sys.stderr, flush=True)
+    print(f"{len(paths)} jsonl shard(s) -> {dest}", file=sys.stderr, flush=True)
 
 
 def decode():
@@ -111,8 +111,8 @@ def decode():
 
     encoding = tiktoken.get_encoding(ENCODING)
     target = data_dir / CLEANED_PARQUET
-    count = write_dataset_parquet(target, _decode_documents(raw_paths, encoding))
-    print(f"  Wrote {count:,} documents -> {target}", file=sys.stderr, flush=True)
+    count = write_parquet_dataset(target, _decode_documents(raw_paths, encoding))
+    print(f"Wrote {count:,} documents -> {target}", file=sys.stderr, flush=True)
 
 
 def prepare():
@@ -139,7 +139,7 @@ def load_data(split=None, raw=False):
         if not path.exists():
             raise FileNotFoundError(f"Dataset split not found at {path}; run with --prepare first")
         paths.append(path)
-    return TextDataset(files=paths, column="text")
+    return ParquetDataset(files=paths, transform=lambda row: row.get('text'))
 
 
 def statistics(split=None):
