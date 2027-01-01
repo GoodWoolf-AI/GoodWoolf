@@ -234,14 +234,11 @@ class ParquetDataset:
         if not self.files:
             raise ValueError("ParquetDataset requires parquet files")
 
-    def records(self):
+    def __iter__(self):
         for row in read_parquet_rows(self.files):
             record = row if self.transform is None else self.transform(row)
             if record:
                 yield record
-
-    def __iter__(self):
-        return self.records()
 
     def __len__(self):
         return count_parquet_rows(self.files)
