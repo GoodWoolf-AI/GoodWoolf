@@ -10,29 +10,26 @@ tokenizer-independent newline-delimited text files (`train.txt` and
 ## Prepare the data
 
 ```bash
-python -m goodwoolf.data.nvidia.climbmix.dataset --fetch --prepare
-# or through the CLI
-goodwoolf dataset nvidia/climbmix --fetch --prepare
+# fetch and prepare
+gw dataset fetch nvidia/climbmix
+gw dataset prepare nvidia/climbmix
 
 # inspect some samples
-goodwoolf dataset nvidia/climbmix --sample 0 3
+gw dataset sample nvidia/climbmix 0 3
 ```
 
-`--fetch` downloads the tokenized JSONL shards (`part_*.tokenized.jsonl`) of
+`fetch` downloads the tokenized JSONL shards (`part_*.tokenized.jsonl`) of
 `nvidia/Nemotron-ClimbMix` via the HuggingFace Hub API (`snapshot_download`)
-into `~/.goodwoolf/data/nvidia/climbmix/raw/`; `--prepare` detokenizes them with
-tiktoken's `gpt2` encoding and writes `train.txt` and `test.txt` to:
+into `nvidia/climbmix/raw/`; `prepare` detokenizes them with
+tiktoken's `gpt2` encoding and writes to `nvidia/climbmix/`
 
-```
-~/.goodwoolf/data/nvidia/climbmix/
-```
+## Dataset splits
 
-## Metadata stats
-
-| File | Documents | Total chars | Avg chars/Document |
-| --- | ---: | ---: | ---: |
-| `nvidia/climbmix/train.parquet` | 547,781,850 | 1,630,451,558,161 | 2,976.5 |
-| `nvidia/climbmix/test.parquet` | 5,533,206 | 15,512,859,989 | 2,803.6 |
+| Split | File | Documents |
+| --- | --- | ---: |
+| All Docs | `nvidia/climbmix/cleaned.parquet` | 553,316,069 |
+| Training | `nvidia/climbmix/train.parquet` | 442,652,855 |
+| Validation | `nvidia/climbmix/val.parquet` | 110,663,214 |
 
 Dataset is stored in parquet text column and tokenized at training time.
 
