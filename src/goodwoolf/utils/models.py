@@ -126,8 +126,8 @@ def list_weights(path):
     print(f"{'total':60s} {'':20s} {total:>12,}")
 
 
-def model_status(model_name):
-    """Print status information for a model."""
+def model_statistics(model_name):
+    """Print statistics for a model."""
     yaml_path = config_path(model_name) / "model.yaml"
     config_ok = False
     if yaml_path.exists():

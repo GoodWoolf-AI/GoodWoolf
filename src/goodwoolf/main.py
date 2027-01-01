@@ -136,10 +136,10 @@ def _model_config(args):
 
 
 # ============================================================
-# MODEL > STATUS
+# MODEL > STATS
 # ============================================================
-def _model_status(args):
-    gw_models.model_status(args.model_name)
+def _model_statistics(args):
+    gw_models.model_statistics(args.model_name)
 
 
 # ============================================================
@@ -223,11 +223,11 @@ def _dataset_prepare(args):
 
 
 # ============================================================
-# DATASET > METADATA
+# DATASET > STATS
 # ============================================================
-def _dataset_metadata(args):
+def _dataset_statistics(args):
     module = _dataset_module(args)
-    module.metadata(args.split)
+    module.statistics(args.split)
 
 
 # ============================================================
@@ -393,9 +393,9 @@ def build_parser():
     model_config.add_argument("model_name", help="Model name in format <vendor>/<model>.")
     model_config.set_defaults(func=_model_config)
 
-    model_status = model_commands.add_parser("status", help="Show model config, weights, and parameters.")
-    model_status.add_argument("model_name", help="Model name in format <vendor>/<model>.")
-    model_status.set_defaults(func=_model_status)
+    model_statistics = model_commands.add_parser("stats", help="Show model config, weights, and parameters.")
+    model_statistics.add_argument("model_name", help="Model name in format <vendor>/<model>.")
+    model_statistics.set_defaults(func=_model_statistics)
 
     model_template = model_commands.add_parser("template", help="Create model training code from a template.")
     model_template.add_argument("model_name", help="New model name in format <vendor>/<model>.")
@@ -466,14 +466,14 @@ def build_parser():
     dataset_prepare.add_argument("data_name", metavar="DATA_NAME", help="Dataset name in format <vendor>/<dataset>.")
     dataset_prepare.set_defaults(func=_dataset_prepare)
 
-    dataset_metadata = dataset_commands.add_parser(
-        "metadata",
+    dataset_statistics = dataset_commands.add_parser(
+        "stats",
         help="Print dataset statistics and splits.",
         description="Print dataset statistics and splits.",
     )
-    dataset_metadata.add_argument("data_name", metavar="DATA_NAME", help="Dataset name in format <vendor>/<dataset>.")
-    dataset_metadata.add_argument("--split", help="Split to inspect (default: all).")
-    dataset_metadata.set_defaults(func=_dataset_metadata)
+    dataset_statistics.add_argument("data_name", metavar="DATA_NAME", help="Dataset name in format <vendor>/<dataset>.")
+    dataset_statistics.add_argument("--split", help="Split to inspect (default: all).")
+    dataset_statistics.set_defaults(func=_dataset_statistics)
 
     dataset_sample = dataset_commands.add_parser(
         "sample",

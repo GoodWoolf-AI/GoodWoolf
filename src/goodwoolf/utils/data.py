@@ -94,34 +94,6 @@ def dataset_sample(data_name, start=0, count=1, split=None, seed=None, save_as=N
             print(json.dumps(record, ensure_ascii=False, indent=2, default=str))
 
 
-def write_text_splits(data_dir, splits, column="text"):
-    """Write ``{split: documents}`` to parquet files with one document per row."""
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    data_dir = ensure_dir(data_dir)
-    schema = pa.schema([(column, pa.string())])
-    paths = []
-    for split, documents in splits.items():
-        path = data_dir / f"{split}.parquet"
-        count = 0
-        batch = []
-        with pq.ParquetWriter(path, schema, compression="zstd") as writer:
-            for text in documents:
-                if text is None:
-                    continue
-                batch.append({column: text})
-                count += 1
-                if len(batch) >= 1024:
-                    writer.write_table(pa.Table.from_pylist(batch, schema=schema))
-                    batch = []
-            if batch:
-                writer.write_table(pa.Table.from_pylist(batch, schema=schema))
-        paths.append(path)
-        print(f"  Wrote {count:,} documents -> {path}", file=sys.stderr, flush=True)
-    return paths
-
-
 def split_bounds(spec, total):
     """Return the (start, stop) row indices for one ``SPLITS_MAP`` entry."""
     index = spec.get("index", 0.0)
@@ -143,7 +115,7 @@ def resolve_split_name(split, splits):
     return split
 
 
-def text_metadata(files, column="text"):
+def text_statistics(files, column):
     """Print character statistics for each split."""
     print("Splits:")
     for path in files:
@@ -162,26 +134,14 @@ def text_metadata(files, column="text"):
         print(f"Format:          GoodWoolf conversation messages (SFT categorical)")
 
 
-def read_parquet_texts(paths, column="text"):
-    """Yield the text column of parquet files."""
-    import pyarrow.parquet as pq
-
-    for path in paths:
-        parquet = pq.ParquetFile(path)
-        for row_group in range(parquet.num_row_groups):
-            for text in parquet.read_row_group(row_group).column(column).to_pylist():
-                if text:
-                    yield text
-
-
-def read_parquet_rows(paths):
+def read_parquet_rows(paths, columns=None):
     """Yield rows from parquet files as dictionaries."""
     import pyarrow.parquet as pq
 
     for path in paths:
         parquet = pq.ParquetFile(path)
         for row_group in range(parquet.num_row_groups):
-            yield from parquet.read_row_group(row_group).to_pylist()
+            yield from parquet.read_row_group(row_group, columns=columns).to_pylist()
 
 
 def count_parquet_rows(paths):
@@ -228,7 +188,7 @@ def write_parquet_rows(path, rows):
     return count
 
 
-def prepare_json_splits(data_dir, source_paths, splits_map):
+def write_parquet_splits(data_dir, source_paths, splits_map):
     """Write one ``<split>.parquet`` per ``SPLITS_MAP`` target split.
 
     ``source_paths`` maps a source name to its ordered parquet paths. Rows are
@@ -249,17 +209,6 @@ def prepare_json_splits(data_dir, source_paths, splits_map):
         print(f"  Wrote {count:,} rows -> {data_dir / f'{target}.parquet'}", file=sys.stderr, flush=True)
 
 
-def prepare_text_splits(data_dir, source_paths, splits_map, column="text"):
-    """Write one ``<split>.parquet`` per ``SPLITS_MAP`` target split.
-
-    ``source_paths`` maps a source name to its ordered parquet files of cleaned
-    documents (one document per row in ``column``). Rows are selected by
-    ``index``/``size`` fractions of the source row count, after an optional
-    buffer shuffle seeded by ``shuffle``.
-    """
-    prepare_json_splits(data_dir, source_paths, splits_map)
-
-
 def write_dataset_parquet(path, dataset, column="text"):
     """Write an iterable of records to ``path`` as parquet.
 
@@ -277,14 +226,17 @@ def write_dataset_parquet(path, dataset, column="text"):
 class TextDataset:
     """Iterable dataset of text documents from parquet files."""
 
-    def __init__(self, files, column="text"):
+    def __init__(self, files, column):
         self.files = [Path(path) for path in files]
         self.column = column
         if not self.files:
             raise ValueError("TextDataset requires parquet files")
 
     def __iter__(self):
-        return read_parquet_texts(self.files, self.column)
+        for row in read_parquet_rows(self.files, columns=[self.column]):
+            text = row.get(self.column)
+            if text:
+                yield text
 
     def __len__(self):
         return count_parquet_rows(self.files)

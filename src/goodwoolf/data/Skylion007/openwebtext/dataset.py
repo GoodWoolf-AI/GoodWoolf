@@ -22,11 +22,9 @@ from goodwoolf.utils.data import (
     SPLIT_TRAIN,
     SPLIT_VAL,
     TextDataset,
-    count_parquet_rows,
-    prepare_text_splits,
-    read_parquet_texts,
     resolve_split_name,
-    text_metadata,
+    text_statistics,
+    write_parquet_splits,
 )
 from goodwoolf.utils.system import dataset_path
 
@@ -74,7 +72,7 @@ def prepare():
     source_paths = {
         SOURCE_SPLIT: sorted((source_dir / SOURCE_CONFIG / SOURCE_SPLIT).glob("*.parquet"))
     }
-    prepare_text_splits(data_dir, source_paths, SPLITS_MAP, read_parquet_texts, count_parquet_rows)
+    write_parquet_splits(data_dir, source_paths, SPLITS_MAP)
 
 
 def load_data(split=None, raw=False):
@@ -90,10 +88,10 @@ def load_data(split=None, raw=False):
         if not path.exists():
             raise FileNotFoundError(f"Dataset split not found at {path}; run with --prepare first")
         paths.append(path)
-    return TextDataset(files=paths)
+    return TextDataset(files=paths, column="text")
 
 
-def metadata(split=None):
+def statistics(split=None):
     resolved = resolve_split_name(split, SPLITS)
     data_dir = dataset_path(DATA_NAME)
     if resolved is None:
@@ -106,7 +104,7 @@ def metadata(split=None):
         if not path.exists():
             raise FileNotFoundError(f"Dataset split not found at {path}; run with --prepare first")
         paths.append(path)
-    text_metadata(paths)
+    text_statistics(paths, column="text")
     print("Format: parquet text column (tokenized at training time)")
 
 
@@ -117,8 +115,8 @@ def main(argv=None, prog=None):
     actions.add_parser("fetch", help="Download the source dataset.")
     actions.add_parser("prepare", help="Write text parquet to train.parquet and test.parquet.")
 
-    metadata_parser = actions.add_parser("metadata", help="Print dataset statistics and splits.")
-    metadata_parser.add_argument(
+    statistics_parser = actions.add_parser("stats", help="Print dataset statistics and splits.")
+    statistics_parser.add_argument(
         "--split",
         choices=("train", "val", "test"),
         default=None,
@@ -133,8 +131,8 @@ def main(argv=None, prog=None):
         fetch()
     elif args.action == "prepare":
         prepare()
-    elif args.action == "metadata":
-        metadata(args.split)
+    elif args.action == "stats":
+        statistics(args.split)
 
 
 if __name__ == "__main__":

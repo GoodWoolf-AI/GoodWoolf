@@ -35,7 +35,7 @@ from goodwoolf.utils.data import (
     SPLIT_TRAIN,
     SPLIT_VAL,
     JsonDataset,
-    prepare_json_splits,
+    write_parquet_splits,
     resolve_split_name,
 )
 from goodwoolf.utils.system import dataset_path
@@ -101,7 +101,7 @@ def prepare():
     data_dir = dataset_path(DATA_NAME)
     source_dir = Path(data_dir) / SOURCE_DIRNAME
     source_paths = {split: _source_paths(source_dir, split) for split in SOURCE_SPLITS}
-    prepare_json_splits(data_dir, source_paths, SPLITS_MAP)
+    write_parquet_splits(data_dir, source_paths, SPLITS_MAP)
 
 
 def load_data(split=None, raw=False):
@@ -110,7 +110,7 @@ def load_data(split=None, raw=False):
     return JsonDataset(_split_paths(names), None if raw else _conversation)
 
 
-def metadata(split=None):
+def statistics(split=None):
     """Print statistics for one split, or for every split when ``split`` is None."""
     resolved = resolve_split_name(split, SPLITS)
     for name in SPLITS if resolved is None else (resolved,):
@@ -139,8 +139,8 @@ def main(argv=None, prog=None):
     actions.add_parser("fetch", help="Download the source dataset.")
     actions.add_parser("prepare", help="Write the prepared dataset.")
 
-    metadata_parser = actions.add_parser("metadata", help="Print dataset statistics and splits.")
-    metadata_parser.add_argument(
+    statistics_parser = actions.add_parser("stats", help="Print dataset statistics and splits.")
+    statistics_parser.add_argument(
         "--split",
         choices=("train", "val", "test"),
         default=None,
@@ -155,8 +155,8 @@ def main(argv=None, prog=None):
         fetch()
     elif args.action == "prepare":
         prepare()
-    elif args.action == "metadata":
-        metadata(args.split)
+    elif args.action == "stats":
+        statistics(args.split)
 
 
 if __name__ == "__main__":

@@ -46,4 +46,14 @@ gw dataset sample nvidia/climbmix 0 88000 --seed 42 --split val --save-as nvidia
 
 ## Tranining
 
-To train TOK/NTP with the sampled 6B dataset, follow the standard steps defined in [the online docs](https://docs.goodwoolf.ai/usage/train-model). Remember to specify a data name that matches the sampled dataset.
+### Tokenizer
+
+The tokenizer is trained with an operator TOK and a default seed 42.
+
+```bash
+gw train GoodWoolf/Puppy --operator TOK --data-name nvidia/climbmix-6b --save-pretrained
+```
+
+### Model
+
+To train NTP with the sampled 6B dataset, follow the standard steps defined in [the online docs](https://docs.goodwoolf.ai/usage/train-model). Remember to specify a data name that matches the sampled dataset.
