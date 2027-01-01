@@ -195,7 +195,7 @@ class Trainer:
         self.model.train()
 
         while self.epoch < tc.num_epochs:
-            print(f"Starting epoch {self.epoch+1}", file=sys.stderr)
+            print(f"Traning epoch {self.epoch+1} / {tc.num_epochs}", file=sys.stderr)
             progress = self.progress()
             lr = self.get_lr(progress) if tc.decay_lr else tc.learning_rate
             for pg in self.optimizer.param_groups:
