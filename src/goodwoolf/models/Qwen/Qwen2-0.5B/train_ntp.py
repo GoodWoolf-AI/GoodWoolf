@@ -92,26 +92,25 @@ class Trainer:
 
     def evaluate(self):
         self.model.eval()
-        results = {}
-        for split, dataset in ((SPLIT_TRAIN, self.train_dataset), (SPLIT_VAL, self.val_dataset)):
-            loader = NTPDataLoader(dataset, **self.loader_kwargs)
+        loader = NTPDataLoader(self.val_dataset, **self.loader_kwargs)
 
-            def batches(source=loader):
-                for _ in range(self.train_config.eval_iters):
-                    batch = source.next_batch()
-                    if batch is None:
-                        break
-                    yield batch[0], batch[1]
+        def batches():
+            for _ in range(self.train_config.eval_iters):
+                batch = loader.next_batch()
+                if batch is None:
+                    break
+                yield batch[0], batch[1]
 
-            results[split] = training.evaluate_bpb(
-                self.model,
-                batches(),
-                self.train_config.eval_iters,
-                self.token_bytes,
-                self.ctx,
-            )
+        val_bpb = training.evaluate_bpb(
+            self.model,
+            batches(),
+            self.train_config.eval_iters,
+            self.token_bytes,
+            self.ctx,
+        )
         self.model.train()
-        return results
+        print(f"update {self.update_count}: val bpb {val_bpb:.4f}", file=sys.stderr)
+        return val_bpb
 
 
     def progress(self):
@@ -147,13 +146,9 @@ class Trainer:
 
             update = self.update_count
             if tc.eval_interval > 0 and update % tc.eval_interval == 0:
-                metrics = self.evaluate()
-                print(
-                    f"update {update}: train bpb {metrics['train']:.4f}, val bpb {metrics['val']:.4f}",
-                    file=sys.stderr,
-                )
-                if tc.always_save_checkpoint or metrics[SPLIT_VAL] < self.best_val_bpb:
-                    self.best_val_bpb = metrics[SPLIT_VAL]
+                val_bpb = self.evaluate()
+                if tc.always_save_checkpoint or val_bpb < self.best_val_bpb:
+                    self.best_val_bpb = val_bpb
                     self.save_checkpoint(False)
 
             pending_examples = 0
@@ -192,13 +187,9 @@ class Trainer:
 
 
         if tc.eval_interval > 0:
-            metrics = self.evaluate()
-            print(
-                f"update {update}: train bpb {metrics['train']:.4f}, val bpb {metrics['val']:.4f}",
-                file=sys.stderr,
-            )
-            if tc.always_save_checkpoint or metrics[SPLIT_VAL] < self.best_val_bpb:
-                self.best_val_bpb = metrics[SPLIT_VAL]
+            val_bpb = self.evaluate()
+            if tc.always_save_checkpoint or val_bpb < self.best_val_bpb:
+                self.best_val_bpb = val_bpb
                 self.save_checkpoint(last_update=True)
 
 def main(argv=None):

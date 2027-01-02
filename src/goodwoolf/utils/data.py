@@ -247,7 +247,7 @@ class ParquetDataset:
 class ShuffledDataset:
     """Shuffle an iterable dataset with a fixed-size buffer."""
 
-    def __init__(self, dataset, buffer_size=1000, seed=0):
+    def __init__(self, dataset, buffer_size=10_000, seed=None):
         if buffer_size <= 0:
             raise ValueError("buffer_size must be positive")
         self.dataset = dataset
@@ -255,7 +255,10 @@ class ShuffledDataset:
         self.seed = seed
 
     def __iter__(self):
-        rng = random.Random(self.seed)
+        if self.seed is None:
+            rng = random.Random(random.random())
+        else:
+            rng = random.Random(self.seed)
         iterator = iter(self.dataset)
         buffer = []
         try:
@@ -274,6 +277,28 @@ class ShuffledDataset:
 
     def __len__(self):
         return len(self.dataset)
+
+
+class LimitedDataset:
+    """Yield at most ``limit`` items from a dataset."""
+
+    def __init__(self, dataset, limit):
+        self.dataset = dataset
+        self.limit = limit
+
+    def __iter__(self):
+        count = 0
+        for item in self.dataset:
+            if count >= self.limit:
+                break
+            yield item
+            count += 1
+
+    def __len__(self):
+        try:
+            return min(len(self.dataset), self.limit)
+        except TypeError:
+            return self.limit
 
 
 class NTPDataLoader:

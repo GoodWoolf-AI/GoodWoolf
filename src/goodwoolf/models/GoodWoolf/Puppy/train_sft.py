@@ -181,17 +181,16 @@ class Trainer:
                     break
                 yield batch[0], batch[1]
 
-        metrics = {
-            "val/bpb": training.evaluate_bpb(
-                self.model,
-                batches(),
-                self.train_config.eval_iters,
-                self.token_bytes,
-                self.ctx,
-            )
-        }
+        val_bpb = training.evaluate_bpb(
+            self.model,
+            batches(),
+            self.train_config.eval_iters,
+            self.token_bytes,
+            self.ctx,
+        )
         self.model.train()
-        return metrics
+        print(f"update {self.update_count}: val bpb {val_bpb:.4f}", file=sys.stderr)
+        return val_bpb
 
 
     def progress(self):
@@ -258,12 +257,7 @@ class Trainer:
             epoch = self.epoch
 
             if self.epoch >= tc.num_epochs or (tc.eval_interval > 0 and update % tc.eval_interval == 0):
-                metrics = self.evaluate()
-                val_bpb = metrics["val/bpb"]
-                print(
-                    f"update {update:05d}: val bpb {val_bpb:.4f} | epoch {epoch}",
-                    file=sys.stderr,
-                )
+                val_bpb = self.evaluate()
                 if val_bpb < self.best_val_bpb:
                     self.best_val_bpb = val_bpb
                     self.save_checkpoint(self.epoch >= tc.num_epochs)

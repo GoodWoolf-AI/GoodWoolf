@@ -99,7 +99,7 @@ class Trainer:
                     break
                 yield batch[0], batch[1]
 
-        value = training.evaluate_bpb(
+        val_bpb = training.evaluate_bpb(
             self.model,
             batches(),
             self.train_config.eval_iters,
@@ -107,7 +107,8 @@ class Trainer:
             self.ctx,
         )
         self.model.train()
-        return value
+        print(f"update {self.update_count}: val bpb {val_bpb:.4f}", file=sys.stderr)
+        return val_bpb
 
 
     def progress(self):
@@ -174,7 +175,6 @@ class Trainer:
                 val_bpb = self.evaluate()
                 if val_bpb < self.best_val_bpb:
                     self.best_val_bpb = val_bpb
-                print(f"update {update:05d}: val bpb {val_bpb:.4f}", file=sys.stderr)
 
             if micro_batches > 0 and update % tc.log_interval == 0:
                 elapsed = (time.time() - t0) * 1000
